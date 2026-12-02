@@ -1,0 +1,36 @@
+@{
+    ViewData["Title"] = "Create Asset";
+    ViewData["Breadcrumb"] = "Assets";
+    ViewData["BreadcrumbController"] = "AssetsUi";
+}
+
+<div class="row">
+    <div class="col-lg-8">
+        <div class="card card-primary card-outline mb-4">
+            <div class="card-header">
+                <div class="card-title">Asset Details</div>
+            </div>
+            @* Form is display-only for now; it does not submit anywhere. *@
+            <form id="create-asset-form" onsubmit="return false;" novalidate>
+                <div class="card-body">
+                    <div class="mb-3">
+                        <label for="Name" class="form-label">Name <span class="text-danger">*</span></label>
+                        <input type="text" class="form-control" id="Name" name="Name" maxlength="200" placeholder="Enter asset name" required />
+                    </div>
+                    <div class="mb-3">
+                        <label for="Description" class="form-label">Description</label>
+                        <textarea class="form-control" id="Description" name="Description" rows="4" placeholder="Optional description"></textarea>
+                    </div>
+                    <div class="form-check form-switch">
+                        <input class="form-check-input" type="checkbox" role="switch" id="IsActive" name="IsActive" checked />
+                        <label class="form-check-label" for="IsActive">Active</label>
+                    </div>
+                </div>
+                <div class="card-footer">
+                    <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i> Save</button>
+                    <a asp-controller="AssetsUi" asp-action="Index" class="btn btn-outline-secondary float-end">Cancel</a>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>

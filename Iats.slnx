@@ -1,0 +1,41 @@
+<Solution>
+  <Folder Name="/src/" />
+  <Folder Name="/src/BuildingBlocks/">
+    <Project Path="src/BuildingBlocks/Iats.Infrastructure.Common/Iats.Infrastructure.Common.csproj" />
+    <Project Path="src/BuildingBlocks/Iats.SharedKernel/Iats.SharedKernel.csproj" />
+  </Folder>
+  <Folder Name="/src/Host/">
+    <Project Path="src/Host/Iats.Host/Iats.Host.csproj" />
+  </Folder>
+  <Folder Name="/src/Modules/" />
+  <Folder Name="/src/Modules/Identity/">
+    <Project Path="src/Modules/Identity/Iats.Modules.Identity.Api/Iats.Modules.Identity.Api.csproj" />
+    <Project Path="src/Modules/Identity/Iats.Modules.Identity.Application/Iats.Modules.Identity.Application.csproj" />
+    <Project Path="src/Modules/Identity/Iats.Modules.Identity.Domain/Iats.Modules.Identity.Domain.csproj" />
+    <Project Path="src/Modules/Identity/Iats.Modules.Identity.Infrastructure/Iats.Modules.Identity.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/src/Modules/Assets/">
+    <Project Path="src/Modules/Assets/Iats.Modules.Assets.Api/Iats.Modules.Assets.Api.csproj" />
+    <Project Path="src/Modules/Assets/Iats.Modules.Assets.Application/Iats.Modules.Assets.Application.csproj" />
+    <Project Path="src/Modules/Assets/Iats.Modules.Assets.Domain/Iats.Modules.Assets.Domain.csproj" />
+    <Project Path="src/Modules/Assets/Iats.Modules.Assets.Infrastructure/Iats.Modules.Assets.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/src/Modules/Notifications/">
+    <Project Path="src/Modules/Notifications/Iats.Modules.Notifications.Api/Iats.Modules.Notifications.Api.csproj" />
+    <Project Path="src/Modules/Notifications/Iats.Modules.Notifications.Application/Iats.Modules.Notifications.Application.csproj" />
+    <Project Path="src/Modules/Notifications/Iats.Modules.Notifications.Infrastructure/Iats.Modules.Notifications.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/src/Modules/Reporting/">
+    <Project Path="src/Modules/Reporting/Iats.Modules.Reporting.Api/Iats.Modules.Reporting.Api.csproj" />
+    <Project Path="src/Modules/Reporting/Iats.Modules.Reporting.Application/Iats.Modules.Reporting.Application.csproj" />
+    <Project Path="src/Modules/Reporting/Iats.Modules.Reporting.Infrastructure/Iats.Modules.Reporting.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/" />
+  <Folder Name="/tests/IntegrationTests/">
+    <Project Path="tests/IntegrationTests/Iats.IntegrationTests/Iats.IntegrationTests.csproj" />
+  </Folder>
+  <Folder Name="/tests/UnitTests/">
+    <Project Path="tests/UnitTests/Iats.Modules.Identity.UnitTests/Iats.Modules.Identity.UnitTests.csproj" />
+    <Project Path="tests/UnitTests/Iats.Modules.Assets.UnitTests/Iats.Modules.Assets.UnitTests.csproj" />
+  </Folder>
+</Solution>

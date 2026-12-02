@@ -1,0 +1,52 @@
+@using Iats.Modules.Assets.Application
+@model IReadOnlyList<AssetDto>
+@{
+    ViewData["Title"] = "Assets";
+}
+
+<div class="card mb-4">
+    <div class="card-header">
+        <h3 class="card-title">All Assets</h3>
+        <div class="card-tools">
+            <a asp-controller="AssetsUi" asp-action="Create" class="btn btn-primary btn-sm">
+                <i class="bi bi-plus-lg"></i> Create Asset
+            </a>
+        </div>
+    </div>
+    <div class="card-body p-0">
+        <table class="table table-striped table-hover mb-0">
+            <thead>
+            <tr>
+                <th>Name</th>
+                <th>Description</th>
+                <th>Status</th>
+                <th style="width: 100px"></th>
+            </tr>
+            </thead>
+            <tbody>
+            @if (Model.Count == 0)
+            {
+                <tr><td colspan="4" class="text-center text-muted py-4">No assets yet.</td></tr>
+            }
+            @foreach (var asset in Model)
+            {
+                <tr>
+                    <td>@asset.Name</td>
+                    <td>@asset.Description</td>
+                    <td>
+                        @if (asset.IsActive)
+                        {
+                            <span class="badge text-bg-success">Active</span>
+                        }
+                        else
+                        {
+                            <span class="badge text-bg-secondary">Inactive</span>
+                        }
+                    </td>
+                    <td><a asp-controller="AssetsUi" asp-action="Details" asp-route-id="@asset.Id" class="btn btn-sm btn-outline-primary">Details</a></td>
+                </tr>
+            }
+            </tbody>
+        </table>
+    </div>
+</div>

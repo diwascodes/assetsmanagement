@@ -1,0 +1,180 @@
+/* ==========================================================================
+   Material-style navigation on top of AdminLTE 4 (CSS only)
+   ========================================================================== */
+:root {
+  --md-primary: #1976d2;
+  --md-primary-dark: #1565c0;
+  --md-on-primary: #ffffff;
+  --md-surface: #ffffff;
+  --md-on-surface: #1f1f1f;
+  --md-on-surface-variant: #5f6368;
+  --md-active-bg: rgba(25, 118, 210, 0.12);
+  --md-hover-bg: rgba(0, 0, 0, 0.05);
+  --md-elevation-2: 0 2px 4px -1px rgba(0,0,0,.2), 0 4px 5px 0 rgba(0,0,0,.14), 0 1px 10px 0 rgba(0,0,0,.12);
+  --md-elevation-1: 0 1px 3px 0 rgba(0,0,0,.12), 0 1px 1px 0 rgba(0,0,0,.08);
+  --md-font: "Roboto", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+}
+
+body {
+  font-family: var(--md-font);
+}
+
+/* ---------- Top app bar ---------- */
+.app-header.md-appbar {
+  background-color: var(--md-primary);
+  color: var(--md-on-primary);
+  border-bottom: 0;
+  box-shadow: var(--md-elevation-2);
+  min-height: 64px;
+}
+
+.md-appbar .nav-link {
+  color: rgba(255, 255, 255, 0.9);
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  border-radius: 20px;
+  transition: background-color 0.2s ease;
+}
+
+.md-appbar .nav-link:hover,
+.md-appbar .nav-link:focus,
+.md-appbar .nav-link.show {
+  color: var(--md-on-primary);
+  background-color: rgba(255, 255, 255, 0.12);
+}
+
+/* Round icon buttons (menu toggle, fullscreen) */
+.md-appbar [data-lte-toggle] {
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  font-size: 1.25rem;
+}
+
+.md-appbar .dropdown-menu {
+  border: 0;
+  border-radius: 4px;
+  box-shadow: var(--md-elevation-2);
+  padding: 8px 0;
+}
+
+/* ---------- Navigation drawer (sidebar) ---------- */
+.app-sidebar.md-drawer {
+  --lte-sidebar-color: var(--md-on-surface);
+  --lte-sidebar-hover-color: var(--md-on-surface);
+  --lte-sidebar-menu-active-color: var(--md-primary);
+  --lte-sidebar-menu-active-bg: var(--md-active-bg);
+  background-color: var(--md-surface);
+  border-right: 1px solid rgba(0, 0, 0, 0.08);
+  box-shadow: var(--md-elevation-1);
+}
+
+.md-drawer .sidebar-brand {
+  height: 64px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+  background-color: var(--md-surface);
+}
+
+.md-drawer .sidebar-brand .brand-image {
+  height: 36px;
+  max-height: 36px;
+  width: auto;
+  border-radius: 4px;
+  box-shadow: none;
+  opacity: 1;
+}
+
+.md-drawer .sidebar-brand .brand-link {
+  color: var(--md-primary);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.md-drawer .sidebar-brand .brand-text {
+  font-weight: 500 !important;
+}
+
+.md-drawer .sidebar-menu {
+  padding: 8px 12px 8px 0;
+}
+
+.md-drawer .sidebar-menu .nav-header {
+  color: var(--md-on-surface-variant);
+  font-size: 0.75rem;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  padding: 16px 16px 8px 24px;
+}
+
+/* List items: full-height pill hugging the right edge (Material drawer) */
+.md-drawer .sidebar-menu .nav-link {
+  color: var(--md-on-surface);
+  font-weight: 500;
+  font-size: 0.875rem;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  margin: 2px 0;
+  padding-left: 24px;
+  border-radius: 0 22px 22px 0;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.md-drawer .sidebar-menu .nav-link .nav-icon {
+  color: var(--md-on-surface-variant);
+  font-size: 1.15rem;
+}
+
+.md-drawer .sidebar-menu .nav-link:hover {
+  background-color: var(--md-hover-bg);
+  color: var(--md-on-surface);
+}
+
+.md-drawer .sidebar-menu .nav-link.active,
+.md-drawer .sidebar-menu .nav-link.active:hover {
+  background-color: var(--md-active-bg) !important;
+  color: var(--md-primary) !important;
+  box-shadow: none;
+}
+
+.md-drawer .sidebar-menu .nav-link.active .nav-icon {
+  color: var(--md-primary);
+}
+
+/* Parent of an open sub-menu: tint text only, keep the pill for the child */
+.md-drawer .sidebar-menu > .nav-item.menu-open > .nav-link.active {
+  background-color: transparent !important;
+}
+
+/* Sub-items indent */
+.md-drawer .nav-treeview .nav-link {
+  padding-left: 40px;
+}
+
+.md-drawer .nav-treeview .nav-icon.bi-circle {
+  font-size: 0.5rem;
+}
+
+/* ---------- Page surface ---------- */
+.app-main .card {
+  border: 0;
+  border-radius: 8px;
+  box-shadow: var(--md-elevation-1);
+}
+
+/* Dropdown items in the app bar menu (incl. the Log out form button) */
+.md-appbar .dropdown-item,
+.md-appbar .dropdown-menu .btn-link {
+  color: var(--md-on-surface);
+  font-size: 0.875rem;
+  padding: 8px 16px;
+}
+
+.md-appbar .dropdown-item:hover,
+.md-appbar .dropdown-menu .btn-link:hover {
+  background-color: var(--md-hover-bg);
+}

@@ -1,0 +1,19 @@
+@using Iats.Modules.Assets.Application
+@model AssetDto?
+@{
+    ViewData["Title"] = "Asset Details";
+}
+
+@if (Model is null)
+{
+    <p>Asset not found.</p>
+}
+else
+{
+    <h1>@Model.Name</h1>
+    <p>@Model.Description</p>
+    <p>Active: @Model.IsActive</p>
+    <p>Created: @Model.CreatedAt</p>
+}
+
+<a asp-controller="AssetsUi" asp-action="Index">Back to list</a>
