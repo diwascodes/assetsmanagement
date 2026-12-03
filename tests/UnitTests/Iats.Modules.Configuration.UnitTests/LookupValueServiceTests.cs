@@ -25,7 +25,7 @@ public class LookupValueServiceTests
             .ReturnsAsync([
                 new LookupValue
                 {
-                    LookupId = 5,
+                    Id = 5,
                     LookupType = "AssetStatus",
                     Code = "AVAILABLE",
                     Name = "Available",

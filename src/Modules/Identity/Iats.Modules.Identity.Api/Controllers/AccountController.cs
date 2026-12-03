@@ -58,4 +58,11 @@ public sealed class AccountController(IIdentityService identityService) : Contro
 
     [HttpGet("AccessDenied")]
     public IActionResult AccessDenied() => View();
+
+    #region
+    public async Task<IActionResult> RoleManagement()
+    {
+        return View();
+    }
+    #endregion
 }

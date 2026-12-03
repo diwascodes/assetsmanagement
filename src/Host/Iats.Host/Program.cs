@@ -7,7 +7,6 @@ using Iats.Infrastructure.Common.Logging;
 using Iats.Infrastructure.Common.Middleware;
 using Iats.Infrastructure.Common.Modules;
 using Iats.Infrastructure.Common.Versioning;
-using Iats.Modules.Identity.Infrastructure;
 using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -66,8 +65,6 @@ app.MapControllerRoute(
 app.MapOpenApi();
 
 app.MapAppHealthChecks();
-
-await IdentitySeedData.SeedAsync(app.Services);
 
 app.Run();
 
