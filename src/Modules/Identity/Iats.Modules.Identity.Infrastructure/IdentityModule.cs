@@ -45,8 +45,6 @@ public static class IdentityModule
         services.AddScoped<IAuthenticationProvider, LdapAuthenticationProvider>();
         services.AddScoped<AuthenticationProviderFactory>();
 
-        services.AddPermissionPolicy(IdentityPermissions.ManageUsers);
-
         return services;
     }
 }

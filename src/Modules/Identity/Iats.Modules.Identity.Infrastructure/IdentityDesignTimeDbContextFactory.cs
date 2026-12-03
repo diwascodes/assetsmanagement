@@ -18,7 +18,7 @@ public sealed class IdentityDesignTimeDbContextFactory : IDesignTimeDbContextFac
             ?? "Host=localhost;Database=iats;Username=postgres;Password=postgres";
 
         var optionsBuilder = new DbContextOptionsBuilder<IdentityDbContext>();
-        optionsBuilder.UseNpgsql(connectionString, npg => npg.MigrationsHistoryTable("__EFMigrationsHistory", "identity"));
+        optionsBuilder.UseNpgsql(connectionString);
 
         return new IdentityDbContext(optionsBuilder.Options);
     }
