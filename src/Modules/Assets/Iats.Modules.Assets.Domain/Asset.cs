@@ -4,23 +4,22 @@ namespace Iats.Modules.Assets.Domain;
 
 public sealed class Asset : AuditableEntity
 {
-    public string Name { get; private set; } = string.Empty;
-    public string? Description { get; private set; }
+    public string AssetName { get; private set; } = string.Empty;
+    public string? AssetClass { get; private set; }
     public bool IsActive { get; private set; } = true;
-    public string SubName { get; set; }
 
     private Asset() { }
 
     public Asset(string name, string? description)
     {
         SetName(name);
-        Description = description;
+        AssetClass = description;
     }
 
     public void Update(string name, string? description, bool isActive)
     {
         SetName(name);
-        Description = description;
+        AssetClass = description;
         IsActive = isActive;
         UpdatedAt = DateTimeOffset.UtcNow;
     }
@@ -30,6 +29,6 @@ public sealed class Asset : AuditableEntity
         if (string.IsNullOrWhiteSpace(name))
             throw new ArgumentException("Asset name cannot be empty.", nameof(name));
 
-        Name = name;
+        AssetName = name;
     }
 }

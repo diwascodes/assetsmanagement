@@ -10,7 +10,7 @@ public sealed class AssetsDbContext(DbContextOptions<AssetsDbContext> options) :
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        modelBuilder.HasDefaultSchema("assets");
+        modelBuilder.HasDefaultSchema("asset");
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(AssetsDbContext).Assembly);
     }
 }

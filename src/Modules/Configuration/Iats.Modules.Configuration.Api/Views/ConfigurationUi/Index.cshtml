@@ -1,0 +1,71 @@
+@using Iats.Modules.Configuration.Api.Models
+@model LookupValuesIndexViewModel
+@{
+    ViewData["Title"] = "Lookup Values";
+}
+
+<div class="card mb-4">
+    <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+        <h3 class="card-title mb-0">Lookup Values</h3>
+        <form asp-controller="ConfigurationUi" asp-action="Index" method="get" class="d-flex flex-wrap align-items-center gap-2 ms-auto">
+            <select name="lookupType" class="form-select form-select-sm" style="width: auto;">
+                <option value="">All Types</option>
+                @foreach (var type in Model.LookupTypes)
+                {
+                    <option value="@type" selected="@(string.Equals(Model.SelectedLookupType, type, StringComparison.OrdinalIgnoreCase))">@type</option>
+                }
+            </select>
+            <div class="form-check form-check-inline mb-0">
+                <input class="form-check-input" type="checkbox" id="activeOnly" name="activeOnly" value="true" checked="@Model.ActiveOnly" />
+                <label class="form-check-label" for="activeOnly">Active only</label>
+            </div>
+            <button type="submit" class="btn btn-primary btn-sm">
+                <i class="bi bi-funnel"></i> Filter
+            </button>
+            @if (!string.IsNullOrWhiteSpace(Model.SelectedLookupType) || Model.ActiveOnly)
+            {
+                <a asp-controller="ConfigurationUi" asp-action="Index" class="btn btn-outline-secondary btn-sm">Reset</a>
+            }
+        </form>
+    </div>
+    <div class="card-body p-0">
+        <table class="table table-striped table-hover mb-0">
+            <thead>
+            <tr>
+                <th style="width: 90px">ID</th>
+                <th>Type</th>
+                <th>Code</th>
+                <th>Name</th>
+                <th style="width: 110px">Sort Order</th>
+                <th style="width: 110px">Status</th>
+            </tr>
+            </thead>
+            <tbody>
+            @if (Model.Items.Count == 0)
+            {
+                <tr><td colspan="6" class="text-center text-muted py-4">No lookup values found.</td></tr>
+            }
+            @foreach (var item in Model.Items)
+            {
+                <tr>
+                    <td>@item.LookupId</td>
+                    <td><code>@item.LookupType</code></td>
+                    <td><code>@item.Code</code></td>
+                    <td>@item.Name</td>
+                    <td>@item.SortOrder</td>
+                    <td>
+                        @if (item.IsActive)
+                        {
+                            <span class="badge text-bg-success">Active</span>
+                        }
+                        else
+                        {
+                            <span class="badge text-bg-secondary">Inactive</span>
+                        }
+                    </td>
+                </tr>
+            }
+            </tbody>
+        </table>
+    </div>
+</div>

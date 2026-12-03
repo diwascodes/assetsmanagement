@@ -16,7 +16,7 @@ namespace Iats.Modules.Assets.Infrastructure.Migrations
 
             migrationBuilder.CreateTable(
                 name: "assets",
-                schema: "assets",
+                schema: "asset",
                 columns: table => new
                 {
                     Id = table.Column<Guid>(type: "uuid", nullable: false),
@@ -37,7 +37,7 @@ namespace Iats.Modules.Assets.Infrastructure.Migrations
         {
             migrationBuilder.DropTable(
                 name: "assets",
-                schema: "assets");
+                schema: "asset");
         }
     }
 }

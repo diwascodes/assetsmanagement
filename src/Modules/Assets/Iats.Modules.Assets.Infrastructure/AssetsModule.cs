@@ -15,7 +15,8 @@ public static class AssetsModule
         var connectionString = configuration.GetConnectionString("Default");
 
         services.AddDbContext<AssetsDbContext>(options =>
-            options.UseNpgsql(connectionString, npg => npg.MigrationsHistoryTable("__EFMigrationsHistory", "assets")));
+            options.UseNpgsql(connectionString, npg => npg.MigrationsHistoryTable("__EFMigrationsHistory", "asset"))
+                   .UseSnakeCaseNamingConvention());
 
         services.AddScoped<IAssetRepository, AssetRepository>();
         services.AddScoped<IAssetCategoryRepository, AssetCategoryRepository>();

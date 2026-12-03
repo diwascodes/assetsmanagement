@@ -11,6 +11,8 @@
     <ProjectReference Include="..\..\Modules\Reporting\Iats.Modules.Reporting.Api\Iats.Modules.Reporting.Api.csproj" />
     <ProjectReference Include="..\..\Modules\Notifications\Iats.Modules.Notifications.Infrastructure\Iats.Modules.Notifications.Infrastructure.csproj" />
     <ProjectReference Include="..\..\Modules\Notifications\Iats.Modules.Notifications.Api\Iats.Modules.Notifications.Api.csproj" />
+    <ProjectReference Include="..\..\Modules\Configuration\Iats.Modules.Configuration.Infrastructure\Iats.Modules.Configuration.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\Modules\Configuration\Iats.Modules.Configuration.Api\Iats.Modules.Configuration.Api.csproj" />
   </ItemGroup>
 
   <ItemGroup>

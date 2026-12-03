@@ -18,7 +18,8 @@ public sealed class AssetsDesignTimeDbContextFactory : IDesignTimeDbContextFacto
             ?? "Host=localhost;Database=iats;Username=postgres;Password=postgres";
 
         var optionsBuilder = new DbContextOptionsBuilder<AssetsDbContext>();
-        optionsBuilder.UseNpgsql(connectionString, npg => npg.MigrationsHistoryTable("__EFMigrationsHistory", "assets"));
+        optionsBuilder.UseNpgsql(connectionString, npg => npg.MigrationsHistoryTable("__EFMigrationsHistory", "asset"))
+                      .UseSnakeCaseNamingConvention();
 
         return new AssetsDbContext(optionsBuilder.Options);
     }

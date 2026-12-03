@@ -37,6 +37,8 @@ public static class IdentitySeedData
                 new RolePermission("Admin", "assets.delete"),
                 new RolePermission("Admin", IdentityPermissions.ManageUsers),
                 new RolePermission("Admin", "reporting.view"),
+                new RolePermission("Admin", "configuration.read"),
+                new RolePermission("Admin", "configuration.write"),
                 new RolePermission("User", "assets.read"),
                 new RolePermission("User", "assets.write"));
 

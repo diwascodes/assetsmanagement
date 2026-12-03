@@ -9,10 +9,10 @@ public sealed class AssetRepository(AssetsDbContext dbContext) : IAssetRepositor
         await dbContext.Assets.FirstOrDefaultAsync(i => i.Id == id, cancellationToken);
 
     public async Task<IReadOnlyList<Asset>> GetAllAsync(CancellationToken cancellationToken = default) =>
-        await dbContext.Assets.OrderBy(i => i.Name).ToListAsync(cancellationToken);
+        await dbContext.Assets.OrderBy(i => i.AssetName).ToListAsync(cancellationToken);
 
     public async Task<IReadOnlyList<Asset>> GetActiveAssetsAsync(CancellationToken cancellationToken = default) =>
-        await dbContext.Assets.Where(i => i.IsActive).OrderBy(i => i.Name).ToListAsync(cancellationToken);
+        await dbContext.Assets.Where(i => i.IsActive).OrderBy(i => i.AssetName).ToListAsync(cancellationToken);
 
     public void Add(Asset entity) => dbContext.Assets.Add(entity);
 
