@@ -11,7 +11,7 @@ namespace Iats.Modules.Configuration.Api.Controllers;
 public sealed class LookupValuesController(ILookupValueService lookupValueService) : ControllerBase
 {
     [HttpGet]
-    [Authorize(Policy = ConfigurationPermissions.Read)]
+    //[Authorize(Policy = ConfigurationPermissions.Read)]
     public async Task<IActionResult> GetAll(
         [FromQuery] string? lookupType = null,
         [FromQuery] bool activeOnly = false,

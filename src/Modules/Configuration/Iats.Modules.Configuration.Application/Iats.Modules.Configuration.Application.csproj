@@ -1,4 +1,11 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <Compile Remove="ConfigurationPermissions.cs" />
+    <Compile Remove="ConfigurationSettingDto.cs" />
+    <Compile Remove="IConfigurationService.cs" />
+    <Compile Remove="IConfigurationUnitOfWork.cs" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Iats.Modules.Configuration.Domain\Iats.Modules.Configuration.Domain.csproj" />

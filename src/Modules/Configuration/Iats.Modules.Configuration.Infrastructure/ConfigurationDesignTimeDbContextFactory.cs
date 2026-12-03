@@ -18,7 +18,7 @@ public sealed class ConfigurationDesignTimeDbContextFactory : IDesignTimeDbConte
             ?? "Host=localhost;Database=iats;Username=postgres;Password=postgres";
 
         var optionsBuilder = new DbContextOptionsBuilder<ConfigurationDbContext>();
-        optionsBuilder.UseNpgsql(connectionString, npg => npg.MigrationsHistoryTable("__EFMigrationsHistory", "configuration"))
+        optionsBuilder.UseNpgsql(connectionString)
                       .UseSnakeCaseNamingConvention();
 
         return new ConfigurationDbContext(optionsBuilder.Options);

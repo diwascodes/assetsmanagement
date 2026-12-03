@@ -14,17 +14,10 @@ public static class ConfigurationModule
         var connectionString = configuration.GetConnectionString("Default");
 
         services.AddDbContext<ConfigurationDbContext>(options =>
-            options.UseNpgsql(connectionString, npg => npg.MigrationsHistoryTable("__EFMigrationsHistory", "configuration"))
+            options.UseNpgsql(connectionString)
                    .UseSnakeCaseNamingConvention());
-
-        services.AddScoped<IConfigurationUnitOfWork, ConfigurationUnitOfWork>();
         services.AddScoped<ILookupValueRepository, LookupValueRepository>();
         services.AddScoped<ILookupValueService, LookupValueService>();
-        services.AddScoped<IConfigurationService, NoOpConfigurationService>();
-
-        services.AddPermissionPolicy(ConfigurationPermissions.Read);
-        services.AddPermissionPolicy(ConfigurationPermissions.Write);
-
         return services;
     }
 }

@@ -1,6 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
+    <Compile Remove="ConfigurationUnitOfWork.cs" />
+    <Compile Remove="NoOpConfigurationService.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Iats.Modules.Configuration.Application\Iats.Modules.Configuration.Application.csproj" />
     <ProjectReference Include="..\..\..\BuildingBlocks\Iats.Infrastructure.Common\Iats.Infrastructure.Common.csproj" />
   </ItemGroup>

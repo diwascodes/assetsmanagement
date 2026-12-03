@@ -7,7 +7,7 @@ namespace Iats.Modules.Configuration.Api.Controllers;
 
 [Route("Configuration")]
 //[Authorize(Policy = ConfigurationPermissions.Read)]
-public sealed class ConfigurationUiController(ILookupValueService lookupValueService) : Controller
+public sealed class LookupValuesUiController(ILookupValueService lookupValueService) : Controller
 {
     [HttpGet("")]
     [HttpGet("LookupValues")]

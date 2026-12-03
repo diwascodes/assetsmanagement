@@ -60,7 +60,7 @@ public class LookupValueServiceTests
         service.Setup(s => s.GetAllAsync("AssetStatus", false, It.IsAny<CancellationToken>()))
             .ReturnsAsync([new LookupValueDto(1, "AssetStatus", "REQUESTED", "Requested", 1, true)]);
 
-        var controller = new ConfigurationUiController(service.Object);
+        var controller = new LookupValuesUiController(service.Object);
 
         var actionResult = await controller.Index("AssetStatus", false);
 
