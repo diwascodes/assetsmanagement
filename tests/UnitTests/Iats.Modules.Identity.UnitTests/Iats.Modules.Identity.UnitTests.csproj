@@ -25,6 +25,7 @@
     <ProjectReference Include="..\..\..\src\Modules\Identity\Iats.Modules.Identity.Domain\Iats.Modules.Identity.Domain.csproj" />
     <ProjectReference Include="..\..\..\src\Modules\Identity\Iats.Modules.Identity.Application\Iats.Modules.Identity.Application.csproj" />
     <ProjectReference Include="..\..\..\src\Modules\Identity\Iats.Modules.Identity.Infrastructure\Iats.Modules.Identity.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\..\src\Modules\Identity\Iats.Modules.Identity.Api\Iats.Modules.Identity.Api.csproj" />
   </ItemGroup>
 
 </Project>

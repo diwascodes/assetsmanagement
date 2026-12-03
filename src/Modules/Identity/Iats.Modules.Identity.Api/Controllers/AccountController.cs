@@ -1,5 +1,6 @@
 using Iats.Modules.Identity.Api.ViewModels;
 using Iats.Modules.Identity.Application;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Iats.Modules.Identity.Api.Controllers;
@@ -59,10 +60,73 @@ public sealed class AccountController(IIdentityService identityService) : Contro
     [HttpGet("AccessDenied")]
     public IActionResult AccessDenied() => View();
 
-    #region
-    public async Task<IActionResult> RoleManagement()
+    #region Roles
+    [HttpGet("Roles")]
+    //[Authorize(Policy = IdentityPermissions.ManageUsers)]
+    public async Task<IActionResult> RoleManagement(Guid? editId = null, CancellationToken cancellationToken = default)
     {
-        return View();
+        var roles = await identityService.GetRolesAsync(cancellationToken);
+        string? editRoleName = null;
+
+        if (editId.HasValue)
+        {
+            var roleResult = await identityService.GetRoleByIdAsync(editId.Value, cancellationToken);
+            if (roleResult.IsSuccess)
+                editRoleName = roleResult.Value.Name;
+            else
+                TempData["ErrorMessage"] = roleResult.Error.Message;
+        }
+
+        return View(new RoleManagementViewModel
+        {
+            Roles = roles,
+            EditRoleId = editRoleName is not null ? editId : null,
+            EditRoleName = editRoleName,
+        });
+    }
+
+    [HttpPost("Roles/Create")]
+    //[Authorize(Policy = IdentityPermissions.ManageUsers)]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> CreateRole(string newRoleName, CancellationToken cancellationToken = default)
+    {
+        var result = await identityService.CreateRoleAsync(newRoleName, cancellationToken);
+        if (result.IsSuccess)
+            TempData["SuccessMessage"] = $"Role '{result.Value.Name}' created.";
+        else
+            TempData["ErrorMessage"] = result.Error.Message;
+
+        return RedirectToAction(nameof(RoleManagement));
+    }
+
+    [HttpPost("Roles/Update")]
+    //[Authorize(Policy = IdentityPermissions.ManageUsers)]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> UpdateRole(Guid editRoleId, string editRoleName, CancellationToken cancellationToken = default)
+    {
+        var result = await identityService.UpdateRoleAsync(editRoleId, editRoleName, cancellationToken);
+        if (result.IsSuccess)
+        {
+            TempData["SuccessMessage"] = $"Role '{result.Value.Name}' updated.";
+            return RedirectToAction(nameof(RoleManagement));
+        }
+
+        TempData["ErrorMessage"] = result.Error.Message;
+        return RedirectToAction(nameof(RoleManagement), new { editId = editRoleId });
+    }
+
+    [HttpPost("Roles/Delete/{id:guid}")]
+    //[Authorize(Policy = IdentityPermissions.ManageUsers)]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> DeleteRole(Guid id, CancellationToken cancellationToken = default)
+    {
+        var result = await identityService.DeleteRoleAsync(id, cancellationToken);
+        if (result.IsSuccess)
+            TempData["SuccessMessage"] = "Role deleted.";
+        else
+            TempData["ErrorMessage"] = result.Error.Message;
+
+        return RedirectToAction(nameof(RoleManagement));
     }
     #endregion
 }

@@ -14,4 +14,6 @@ public sealed class RolePermission : Entity
         RoleName = roleName;
         Permission = permission;
     }
+
+    public void UpdateRoleName(string roleName) => RoleName = roleName;
 }
