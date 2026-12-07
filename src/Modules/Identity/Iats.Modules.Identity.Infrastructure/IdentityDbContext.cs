@@ -8,6 +8,8 @@ public sealed class IdentityDbContext(DbContextOptions<IdentityDbContext> option
     : IdentityDbContext<ApplicationUser, ApplicationRole, Guid>(options)
 {
     public DbSet<RolePermission> RolePermissions => Set<RolePermission>();
+    public DbSet<AppModule> Modules => Set<AppModule>();
+    public DbSet<AppSubModule> SubModules => Set<AppSubModule>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {

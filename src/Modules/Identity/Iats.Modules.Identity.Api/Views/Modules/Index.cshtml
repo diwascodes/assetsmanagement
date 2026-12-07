@@ -1,0 +1,399 @@
+@{
+    ViewData["Title"] = "Modules & SubModules";
+}
+
+@section Styles {
+    <link rel="stylesheet" href="~/lib/jstree/themes/default/style.min.css" />
+    <style>
+        #modules-tree .jstree-node {
+            line-height: 30px;
+        }
+        #modules-tree .jstree-anchor {
+            height: 28px;
+            line-height: 28px;
+        }
+        .tree-node-actions {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            margin-left: 8px;
+            vertical-align: middle;
+        }
+        .tree-node-actions .btn {
+            padding: 1px 6px;
+            font-size: 0.75rem;
+            line-height: 1.3;
+        }
+    </style>
+}
+
+@Html.AntiForgeryToken()
+
+<div id="page-alert" class="alert d-none alert-dismissible fade show" role="alert">
+    <span id="page-alert-text"></span>
+    <button type="button" class="btn-close" aria-label="Close" onclick="hidePageAlert()"></button>
+</div>
+
+<div class="card card-primary card-outline mb-4">
+    <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+        <h3 class="card-title mb-0">Modules &amp; SubModules</h3>
+        <div class="d-flex flex-wrap align-items-center gap-2 ms-auto">
+            <input type="search" id="tree-search" class="form-control form-control-sm" style="width: 220px;" placeholder="Search modules..." />
+            <button type="button" id="btn-expand-all" class="btn btn-outline-secondary btn-sm">
+                <i class="bi bi-arrows-expand"></i> Expand
+            </button>
+            <button type="button" id="btn-collapse-all" class="btn btn-outline-secondary btn-sm">
+                <i class="bi bi-arrows-collapse"></i> Collapse
+            </button>
+            <button type="button" id="btn-add-module" class="btn btn-primary btn-sm">
+                <i class="bi bi-plus-lg me-1"></i> Add Module
+            </button>
+        </div>
+    </div>
+    <div class="card-body">
+        <p class="text-muted small mb-3">
+            Use <strong>+ Add Module</strong> at the top to add a module. Click <strong>+</strong> next to a module to add a submodule, or use the edit/delete buttons on any node.
+        </p>
+        <div id="modules-tree"></div>
+    </div>
+</div>
+
+<!-- Add / Edit Module or SubModule Modal -->
+<div class="modal fade" id="nodeModal" tabindex="-1" aria-labelledby="nodeModalLabel" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <form id="node-form">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="nodeModalLabel">Add Module</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <div id="modal-error" class="alert alert-danger d-none" role="alert"></div>
+
+                    <div id="parent-module-group" class="mb-3 d-none">
+                        <label class="form-label">Parent Module</label>
+                        <input type="text" id="parent-module-name" class="form-control" readonly disabled />
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="node-name" class="form-label">Name <span class="text-danger">*</span></label>
+                        <input type="text" id="node-name" class="form-control" maxlength="100" required placeholder="e.g. Assets Allocation" />
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="node-code" class="form-label">Code <span class="text-danger">*</span></label>
+                        <input type="text" id="node-code" class="form-control text-uppercase" maxlength="50" required placeholder="e.g. ASSETS_ALLOCATION" />
+                        <div class="form-text">Unique identifier; spaces are automatically converted to underscores.</div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="node-description" class="form-label">Description</label>
+                        <textarea id="node-description" class="form-control" rows="2" maxlength="300" placeholder="Optional description"></textarea>
+                    </div>
+
+                    <div class="row g-3 align-items-center">
+                        <div class="col-6">
+                            <label for="node-sort-order" class="form-label">Sort Order</label>
+                            <input type="number" id="node-sort-order" class="form-control" value="0" />
+                        </div>
+                        <div class="col-6 pt-4">
+                            <div class="form-check form-switch">
+                                <input class="form-check-input" type="checkbox" role="switch" id="node-is-active" checked />
+                                <label class="form-check-label" for="node-is-active">Active</label>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" id="btn-save-node" class="btn btn-primary">
+                        <i class="bi bi-check-lg me-1"></i> Save
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Delete Confirmation Modal -->
+<div class="modal fade" id="deleteModal" tabindex="-1" aria-labelledby="deleteModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-sm">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="deleteModalLabel">Confirm Delete</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <p class="mb-0">Delete <strong id="delete-node-name"></strong>?</p>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" id="btn-confirm-delete" class="btn btn-danger btn-sm">
+                    <i class="bi bi-trash me-1"></i> Delete
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script src="~/lib/jstree/jstree.min.js"></script>
+    <script>
+        (function () {
+            const urls = {
+                tree: '@Url.Action("GetTree", "Modules")',
+                createModule: '@Url.Action("CreateModule", "Modules")',
+                updateModule: '@Url.Content("~/Account/Modules/UpdateModule")',
+                deleteModule: '@Url.Content("~/Account/Modules/DeleteModule")',
+                createSubModule: '@Url.Action("CreateSubModule", "Modules")',
+                updateSubModule: '@Url.Content("~/Account/Modules/UpdateSubModule")',
+                deleteSubModule: '@Url.Content("~/Account/Modules/DeleteSubModule")'
+            };
+
+            const antiForgeryToken = document.querySelector('input[name="__RequestVerificationToken"]').value;
+            const treeEl = $('#modules-tree');
+            const nodeModal = new bootstrap.Modal(document.getElementById('nodeModal'));
+            const deleteModal = new bootstrap.Modal(document.getElementById('deleteModal'));
+
+            let modalState = { mode: 'create-module', entityId: null, moduleId: null };
+            let deleteState = { entityType: null, entityId: null };
+            let codeTouched = false;
+
+            // Append inline +, Edit, Delete buttons next to each jsTree node without interfering with anchor selection.
+            const originalRedrawNode = $.jstree.core.prototype.redraw_node;
+            $.jstree.core.prototype.redraw_node = function (obj, deep, isCallback, forceRender) {
+                const li = originalRedrawNode.call(this, obj, deep, isCallback, forceRender);
+                if (!li) return li;
+
+                const node = this.get_node(obj);
+                if (!node || !node.data) return li;
+
+                const existing = li.querySelector(':scope > .tree-node-actions');
+                if (existing) existing.remove();
+
+                const actions = document.createElement('span');
+                actions.className = 'tree-node-actions';
+
+                if (node.data.entityType === 'module') {
+                    actions.appendChild(createActionButton('btn-outline-success', 'bi-plus-lg', 'Add SubModule', () => openCreateSubModule(node.data)));
+                    actions.appendChild(createActionButton('btn-outline-primary', 'bi-pencil', 'Edit Module', () => openEditModule(node.data)));
+                    actions.appendChild(createActionButton('btn-outline-danger', 'bi-trash', 'Delete Module', () => openDeleteConfirm('module', node.data.entityId, node.data.name)));
+                } else if (node.data.entityType === 'submodule') {
+                    actions.appendChild(createActionButton('btn-outline-primary', 'bi-pencil', 'Edit SubModule', () => openEditSubModule(node.data)));
+                    actions.appendChild(createActionButton('btn-outline-danger', 'bi-trash', 'Delete SubModule', () => openDeleteConfirm('submodule', node.data.entityId, node.data.name)));
+                }
+
+                const anchor = li.querySelector(':scope > a.jstree-anchor');
+                if (anchor) {
+                    anchor.insertAdjacentElement('afterend', actions);
+                } else {
+                    li.appendChild(actions);
+                }
+
+                return li;
+            };
+
+            function createActionButton(btnClass, iconClass, title, onClick) {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = `btn ${btnClass}`;
+                btn.title = title;
+                btn.innerHTML = `<i class="bi ${iconClass}"></i>`;
+                btn.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onClick();
+                });
+                return btn;
+            }
+
+            treeEl.jstree({
+                core: {
+                    check_callback: true,
+                    themes: { stripes: true },
+                    data: {
+                        url: urls.tree,
+                        dataType: 'json'
+                    }
+                },
+                plugins: ['search']
+            });
+
+            let searchTimer = null;
+            document.getElementById('tree-search').addEventListener('input', function () {
+                clearTimeout(searchTimer);
+                const val = this.value;
+                searchTimer = setTimeout(() => {
+                    treeEl.jstree(true).search(val);
+                }, 200);
+            });
+
+            document.getElementById('btn-expand-all').addEventListener('click', () => treeEl.jstree('open_all'));
+            document.getElementById('btn-collapse-all').addEventListener('click', () => treeEl.jstree('close_all'));
+            document.getElementById('btn-add-module').addEventListener('click', openCreateModule);
+
+            const nameInput = document.getElementById('node-name');
+            const codeInput = document.getElementById('node-code');
+
+            codeInput.addEventListener('input', () => {
+                codeTouched = true;
+            });
+
+            nameInput.addEventListener('input', () => {
+                if (!codeTouched && (modalState.mode === 'create-module' || modalState.mode === 'create-submodule')) {
+                    codeInput.value = nameInput.value.trim().replace(/\s+/g, '_').toUpperCase();
+                }
+            });
+
+            function resetModalForm() {
+                document.getElementById('modal-error').classList.add('d-none');
+                document.getElementById('modal-error').textContent = '';
+                nameInput.value = '';
+                codeInput.value = '';
+                document.getElementById('node-description').value = '';
+                document.getElementById('node-sort-order').value = '0';
+                document.getElementById('node-is-active').checked = true;
+                codeTouched = false;
+            }
+
+            function openCreateModule() {
+                resetModalForm();
+                modalState = { mode: 'create-module', entityId: null, moduleId: null };
+                document.getElementById('nodeModalLabel').textContent = 'Add Module';
+                document.getElementById('parent-module-group').classList.add('d-none');
+                nodeModal.show();
+            }
+
+            function openEditModule(data) {
+                resetModalForm();
+                modalState = { mode: 'edit-module', entityId: data.entityId, moduleId: null };
+                document.getElementById('nodeModalLabel').textContent = 'Edit Module';
+                document.getElementById('parent-module-group').classList.add('d-none');
+                nameInput.value = data.name || '';
+                codeInput.value = data.code || '';
+                codeTouched = true;
+                document.getElementById('node-description').value = data.description || '';
+                document.getElementById('node-sort-order').value = data.sortOrder ?? 0;
+                document.getElementById('node-is-active').checked = !!data.isActive;
+                nodeModal.show();
+            }
+
+            function openCreateSubModule(parentData) {
+                resetModalForm();
+                modalState = { mode: 'create-submodule', entityId: null, moduleId: parentData.entityId };
+                document.getElementById('nodeModalLabel').textContent = 'Add SubModule';
+                document.getElementById('parent-module-group').classList.remove('d-none');
+                document.getElementById('parent-module-name').value = `${parentData.name} (${parentData.code})`;
+                nodeModal.show();
+            }
+
+            function openEditSubModule(data) {
+                resetModalForm();
+                modalState = { mode: 'edit-submodule', entityId: data.entityId, moduleId: data.moduleId };
+                document.getElementById('nodeModalLabel').textContent = 'Edit SubModule';
+                document.getElementById('parent-module-group').classList.remove('d-none');
+                document.getElementById('parent-module-name').value = data.parentName || '';
+                nameInput.value = data.name || '';
+                codeInput.value = data.code || '';
+                codeTouched = true;
+                document.getElementById('node-description').value = data.description || '';
+                document.getElementById('node-sort-order').value = data.sortOrder ?? 0;
+                document.getElementById('node-is-active').checked = !!data.isActive;
+                nodeModal.show();
+            }
+
+            function openDeleteConfirm(entityType, entityId, name) {
+                deleteState = { entityType, entityId };
+                document.getElementById('delete-node-name').textContent = name;
+                deleteModal.show();
+            }
+
+            document.getElementById('node-form').addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const errorBox = document.getElementById('modal-error');
+                errorBox.classList.add('d-none');
+
+                const payload = {
+                    code: codeInput.value,
+                    name: nameInput.value,
+                    description: document.getElementById('node-description').value || null,
+                    sortOrder: parseInt(document.getElementById('node-sort-order').value || '0', 10),
+                    isActive: document.getElementById('node-is-active').checked
+                };
+
+                let url = '';
+                let method = 'POST';
+
+                if (modalState.mode === 'create-module') {
+                    url = urls.createModule;
+                    method = 'POST';
+                } else if (modalState.mode === 'edit-module') {
+                    url = `${urls.updateModule}/${modalState.entityId}`;
+                    method = 'PUT';
+                } else if (modalState.mode === 'create-submodule') {
+                    url = urls.createSubModule;
+                    method = 'POST';
+                    payload.moduleId = modalState.moduleId;
+                } else if (modalState.mode === 'edit-submodule') {
+                    url = `${urls.updateSubModule}/${modalState.entityId}`;
+                    method = 'PUT';
+                    payload.moduleId = modalState.moduleId;
+                }
+
+                const response = await fetch(url, {
+                    method,
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'RequestVerificationToken': antiForgeryToken
+                    },
+                    body: JSON.stringify(payload)
+                });
+
+                if (response.ok) {
+                    nodeModal.hide();
+                    treeEl.jstree(true).refresh();
+                    showPageAlert('success', 'Saved successfully.');
+                    return;
+                }
+
+                const err = await response.json().catch(() => null);
+                errorBox.textContent = err?.message || 'Unable to save changes.';
+                errorBox.classList.remove('d-none');
+            });
+
+            document.getElementById('btn-confirm-delete').addEventListener('click', async () => {
+                const url = deleteState.entityType === 'module'
+                    ? `${urls.deleteModule}/${deleteState.entityId}`
+                    : `${urls.deleteSubModule}/${deleteState.entityId}`;
+
+                const response = await fetch(url, {
+                    method: 'DELETE',
+                    headers: {
+                        'RequestVerificationToken': antiForgeryToken
+                    }
+                });
+
+                deleteModal.hide();
+
+                if (response.ok) {
+                    treeEl.jstree(true).refresh();
+                    showPageAlert('success', 'Deleted successfully.');
+                    return;
+                }
+
+                const err = await response.json().catch(() => null);
+                showPageAlert('danger', err?.message || 'Unable to delete item.');
+            });
+
+            function showPageAlert(type, message) {
+                const alertEl = document.getElementById('page-alert');
+                alertEl.className = `alert alert-${type} alert-dismissible fade show`;
+                document.getElementById('page-alert-text').textContent = message;
+            }
+
+            window.hidePageAlert = function () {
+                document.getElementById('page-alert').classList.add('d-none');
+            };
+        })();
+    </script>
+}

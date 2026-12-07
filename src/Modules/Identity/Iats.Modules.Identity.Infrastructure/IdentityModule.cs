@@ -1,5 +1,6 @@
 using Iats.Infrastructure.Common.Authorization;
 using Iats.Modules.Identity.Application;
+using Iats.Modules.Identity.Domain;
 using Iats.Modules.Identity.Infrastructure.Providers;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
@@ -38,6 +39,8 @@ public static class IdentityModule
 
         services.AddScoped<IClaimsTransformation, PermissionClaimsTransformation>();
         services.AddScoped<IRolePermissionRepository, RolePermissionRepository>();
+        services.AddScoped<IModuleRepository, ModuleRepository>();
+        services.AddScoped<IModuleService, ModuleService>();
         services.AddScoped<IIdentityService, IdentityService>();
 
         services.AddScoped<IAuthenticationProvider, UsernamePasswordAuthenticationProvider>();

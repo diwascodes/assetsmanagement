@@ -122,6 +122,12 @@
 
                     <li class="nav-header">ACCOUNT</li>
                     <li class="nav-item">
+                        <a asp-controller="Modules" asp-action="Index" class="nav-link @Active("Modules", "Index")">
+                            <i class="nav-icon bi bi-diagram-3"></i>
+                            <p>Modules</p>
+                        </a>
+                    </li>
+                    <li class="nav-item">
                         <a asp-controller="Account" asp-action="RoleManagement" class="nav-link @Active("Account", "RoleManagement")">
                             <i class="nav-icon bi bi-person-badge"></i>
                             <p>Roles</p>
