@@ -10,6 +10,7 @@ public static class AuthorizationExtensions
     public static IServiceCollection AddAuthorizationInfrastructure(this IServiceCollection services)
     {
         services.AddSingleton<IAuthorizationHandler, PermissionAuthorizationHandler>();
+        services.AddSingleton<IAuthorizationPolicyProvider, PermissionPolicyProvider>();
 
         services.AddAuthorizationBuilder()
             .AddPolicy(AdminRolePolicy, policy => policy.RequireRole("Admin"));

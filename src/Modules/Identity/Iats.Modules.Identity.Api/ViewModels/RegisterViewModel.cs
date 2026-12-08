@@ -9,4 +9,6 @@ public sealed class RegisterViewModel
 
     [Required, MinLength(8)]
     public string Password { get; set; } = string.Empty;
+
+    public string? ConfirmPassword { get; set; }
 }

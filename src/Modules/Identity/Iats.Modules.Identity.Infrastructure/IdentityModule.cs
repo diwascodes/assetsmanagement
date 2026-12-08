@@ -39,9 +39,13 @@ public static class IdentityModule
 
         services.AddScoped<IClaimsTransformation, PermissionClaimsTransformation>();
         services.AddScoped<IRolePermissionRepository, RolePermissionRepository>();
+        services.AddScoped<IRoleModulePermissionRepository, RoleModulePermissionRepository>();
+        services.AddScoped<IPermissionCacheInvalidator, PermissionCacheInvalidator>();
+        services.AddScoped<IRolePermissionService, RolePermissionService>();
         services.AddScoped<IModuleRepository, ModuleRepository>();
         services.AddScoped<IModuleService, ModuleService>();
         services.AddScoped<IIdentityService, IdentityService>();
+        services.AddPermissionPolicy(IdentityPermissions.ManageUsers);
 
         services.AddScoped<IAuthenticationProvider, UsernamePasswordAuthenticationProvider>();
         services.AddScoped<IAuthenticationProvider, EntraIdAuthenticationProvider>();

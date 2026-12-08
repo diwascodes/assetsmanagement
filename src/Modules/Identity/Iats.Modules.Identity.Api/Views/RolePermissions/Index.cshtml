@@ -1,0 +1,500 @@
+@using Iats.Modules.Identity.Api.ViewModels
+@model RolePermissionsViewModel
+@{
+    ViewData["Title"] = "Role Permissions";
+}
+
+@section Styles {
+    <style>
+        .perm-table th, .perm-table td {
+            vertical-align: middle;
+        }
+        .perm-checkbox {
+            width: 1.15rem;
+            height: 1.15rem;
+            cursor: pointer;
+        }
+        .perm-module-row {
+            background-color: rgba(var(--bs-primary-rgb), 0.04);
+            font-weight: 500;
+        }
+        .perm-submodule-cell {
+            padding-left: 2.25rem !important;
+        }
+        .btn-toggle-submodules {
+            width: 24px;
+            height: 24px;
+            padding: 0;
+            line-height: 22px;
+        }
+    </style>
+}
+
+@Html.AntiForgeryToken()
+
+@if (TempData["ErrorMessage"] is string errorMessage)
+{
+    <div class="alert alert-danger alert-dismissible fade show" role="alert">
+        @errorMessage
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+    </div>
+}
+
+<div id="page-alert" class="alert d-none alert-dismissible fade show" role="alert">
+    <span id="page-alert-text"></span>
+    <button type="button" class="btn-close" aria-label="Close" onclick="hidePageAlert()"></button>
+</div>
+
+<div class="card card-primary card-outline mb-4">
+    <div class="card-header">
+        <div class="row g-2 align-items-center">
+            <div class="col-md-4 col-lg-3">
+                <label for="role-select" class="form-label small text-muted mb-1">Select Role</label>
+                <select id="role-select" class="form-select">
+                    <option value="">-- Select Role --</option>
+                    @foreach (var role in Model.Roles)
+                    {
+                        <option value="@role.Id" selected="@(Model.SelectedRoleId == role.Id)">@role.Name</option>
+                    }
+                </select>
+            </div>
+            <div class="col-md-4 col-lg-3">
+                <label for="matrix-search" class="form-label small text-muted mb-1">Filter Modules</label>
+                <input type="search" id="matrix-search" class="form-control" placeholder="Search module or submodule..." />
+            </div>
+            <div class="col-md-4 col-lg-6 d-flex flex-wrap align-items-end justify-content-md-end gap-2 pt-md-4">
+                <button type="button" id="btn-expand-all" class="btn btn-outline-secondary btn-sm">
+                    <i class="bi bi-arrows-expand me-1"></i> Expand All
+                </button>
+                <button type="button" id="btn-collapse-all" class="btn btn-outline-secondary btn-sm">
+                    <i class="bi bi-arrows-collapse me-1"></i> Collapse All
+                </button>
+                <button type="button" id="btn-save-permissions" class="btn btn-primary" @(Model.SelectedRoleId.HasValue ? "" : "disabled")>
+                    <i class="bi bi-check-lg me-1"></i> Save Permissions
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <div class="card-body p-0">
+        @if (Model.Roles.Count == 0)
+        {
+            <div class="text-center text-muted py-5">
+                <p class="mb-2">No roles found.</p>
+                <a asp-controller="Account" asp-action="RoleManagement" class="btn btn-sm btn-primary">Create a Role</a>
+            </div>
+        }
+        else
+        {
+            <div id="no-role-selected" class="text-center text-muted py-5 @(Model.SelectedRoleId.HasValue ? "d-none" : "")">
+                Select a role from the dropdown to assign module and submodule permissions.
+            </div>
+
+            <div id="matrix-container" class="table-responsive @(Model.SelectedRoleId.HasValue ? "" : "d-none")">
+                <table class="table table-hover perm-table mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Module / SubModule</th>
+                            <th class="text-center" style="width: 90px;">
+                                <div class="d-flex flex-column align-items-center gap-1">
+                                    <span>All</span>
+                                    <input type="checkbox" class="form-check-input perm-checkbox" id="col-all" title="Toggle all permissions" />
+                                </div>
+                            </th>
+                            <th class="text-center" style="width: 110px;">
+                                <div class="d-flex flex-column align-items-center gap-1">
+                                    <span>Can View</span>
+                                    <input type="checkbox" class="form-check-input perm-checkbox col-toggle" data-action="canView" title="Toggle Can View for all" />
+                                </div>
+                            </th>
+                            <th class="text-center" style="width: 110px;">
+                                <div class="d-flex flex-column align-items-center gap-1">
+                                    <span>Can Add</span>
+                                    <input type="checkbox" class="form-check-input perm-checkbox col-toggle" data-action="canAdd" title="Toggle Can Add for all" />
+                                </div>
+                            </th>
+                            <th class="text-center" style="width: 110px;">
+                                <div class="d-flex flex-column align-items-center gap-1">
+                                    <span>Can Edit</span>
+                                    <input type="checkbox" class="form-check-input perm-checkbox col-toggle" data-action="canEdit" title="Toggle Can Edit for all" />
+                                </div>
+                            </th>
+                            <th class="text-center" style="width: 110px;">
+                                <div class="d-flex flex-column align-items-center gap-1">
+                                    <span>Can Delete</span>
+                                    <input type="checkbox" class="form-check-input perm-checkbox col-toggle" data-action="canDelete" title="Toggle Can Delete for all" />
+                                </div>
+                            </th>
+                        </tr>
+                    </thead>
+                    <tbody id="matrix-body"></tbody>
+                </table>
+            </div>
+        }
+    </div>
+</div>
+
+@section Scripts {
+    <script>
+        (function () {
+            const urls = {
+                getMatrix: '@Url.Action("GetMatrix", "RolePermissions")',
+                save: '@Url.Action("Save", "RolePermissions")',
+                index: '@Url.Action("Index", "RolePermissions")',
+                modules: '@Url.Action("Index", "Modules")'
+            };
+
+            const antiForgeryToken = document.querySelector('input[name="__RequestVerificationToken"]').value;
+            const roleSelect = document.getElementById('role-select');
+            const matrixBody = document.getElementById('matrix-body');
+            const matrixContainer = document.getElementById('matrix-container');
+            const noRoleSelected = document.getElementById('no-role-selected');
+            const saveBtn = document.getElementById('btn-save-permissions');
+            const searchInput = document.getElementById('matrix-search');
+
+            let currentMatrix = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(
+                Model.Matrix,
+                new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase }));
+
+            function escapeHtml(text) {
+                const div = document.createElement('div');
+                div.textContent = text ?? '';
+                return div.innerHTML;
+            }
+
+            function renderMatrix(matrix) {
+                if (!matrixBody) return;
+                currentMatrix = matrix;
+
+                if (!matrix) {
+                    matrixBody.innerHTML = '';
+                    matrixContainer?.classList.add('d-none');
+                    noRoleSelected?.classList.remove('d-none');
+                    if (saveBtn) saveBtn.disabled = true;
+                    return;
+                }
+
+                noRoleSelected?.classList.add('d-none');
+                matrixContainer?.classList.remove('d-none');
+                if (saveBtn) saveBtn.disabled = false;
+
+                if (!matrix.modules || matrix.modules.length === 0) {
+                    matrixBody.innerHTML = `
+                        <tr>
+                            <td colspan="6" class="text-center text-muted py-5">
+                                No modules or submodules configured yet.
+                                <a href="${urls.modules}" class="ms-1">Manage Modules</a>
+                            </td>
+                        </tr>`;
+                    updateColumnHeaders();
+                    return;
+                }
+
+                const rows = [];
+                for (const mod of matrix.modules) {
+                    const hasSubs = mod.subModules && mod.subModules.length > 0;
+                    const toggleBtn = hasSubs
+                        ? `<button type="button" class="btn btn-outline-secondary btn-sm btn-toggle-submodules me-2" data-module-id="${mod.moduleId}" title="Expand/Collapse">
+                               <i class="bi bi-chevron-down"></i>
+                           </button>`
+                        : `<span class="d-inline-block me-2" style="width:24px;"></span>`;
+                    const inactiveBadge = mod.isActive
+                        ? ''
+                        : '<span class="badge text-bg-secondary ms-2">Inactive</span>';
+
+                    rows.push(`
+                        <tr class="perm-module-row perm-entry-row"
+                            data-entity="module"
+                            data-module-id="${mod.moduleId}"
+                            data-sub-module-id=""
+                            data-search="${escapeHtml((mod.name + ' ' + mod.code).toLowerCase())}">
+                            <td>
+                                <div class="d-flex align-items-center">
+                                    ${toggleBtn}
+                                    <i class="bi bi-folder2-open text-primary me-2"></i>
+                                    <span>${escapeHtml(mod.name)}</span>
+                                    <small class="text-muted ms-2">(${escapeHtml(mod.code)})</small>
+                                    ${inactiveBadge}
+                                </div>
+                            </td>
+                            ${renderCheckboxes(mod)}
+                        </tr>`);
+
+                    for (const sub of (mod.subModules || [])) {
+                        const subInactiveBadge = sub.isActive
+                            ? ''
+                            : '<span class="badge text-bg-secondary ms-2">Inactive</span>';
+                        rows.push(`
+                            <tr class="perm-submodule-row perm-entry-row"
+                                data-entity="submodule"
+                                data-module-id="${sub.moduleId}"
+                                data-sub-module-id="${sub.subModuleId}"
+                                data-parent-module-id="${mod.moduleId}"
+                                data-search="${escapeHtml((mod.name + ' ' + mod.code + ' ' + sub.name + ' ' + sub.code).toLowerCase())}">
+                                <td class="perm-submodule-cell">
+                                    <div class="d-flex align-items-center">
+                                        <i class="bi bi-arrow-return-right text-muted me-2"></i>
+                                        <i class="bi bi-file-earmark-text text-secondary me-2"></i>
+                                        <span>${escapeHtml(sub.name)}</span>
+                                        <small class="text-muted ms-2">(${escapeHtml(sub.code)})</small>
+                                        ${subInactiveBadge}
+                                    </div>
+                                </td>
+                                ${renderCheckboxes(sub)}
+                            </tr>`);
+                    }
+                }
+
+                matrixBody.innerHTML = rows.join('');
+                applySearchFilter();
+                syncAllRowAndHeaderStates();
+            }
+
+            function renderCheckboxes(item) {
+                const allChecked = item.canView && item.canAdd && item.canEdit && item.canDelete;
+                return `
+                    <td class="text-center">
+                        <input type="checkbox" class="form-check-input perm-checkbox row-all" ${allChecked ? 'checked' : ''} />
+                    </td>
+                    <td class="text-center">
+                        <input type="checkbox" class="form-check-input perm-checkbox action-cb" data-action="canView" ${item.canView ? 'checked' : ''} />
+                    </td>
+                    <td class="text-center">
+                        <input type="checkbox" class="form-check-input perm-checkbox action-cb" data-action="canAdd" ${item.canAdd ? 'checked' : ''} />
+                    </td>
+                    <td class="text-center">
+                        <input type="checkbox" class="form-check-input perm-checkbox action-cb" data-action="canEdit" ${item.canEdit ? 'checked' : ''} />
+                    </td>
+                    <td class="text-center">
+                        <input type="checkbox" class="form-check-input perm-checkbox action-cb" data-action="canDelete" ${item.canDelete ? 'checked' : ''} />
+                    </td>`;
+            }
+
+            function syncRowAll(row) {
+                const actionCbs = Array.from(row.querySelectorAll('.action-cb'));
+                const rowAll = row.querySelector('.row-all');
+                if (!rowAll || actionCbs.length === 0) return;
+
+                const checkedCount = actionCbs.filter(cb => cb.checked).length;
+                rowAll.checked = checkedCount === actionCbs.length;
+                rowAll.indeterminate = checkedCount > 0 && checkedCount < actionCbs.length;
+            }
+
+            function updateColumnHeaders() {
+                const visibleRows = Array.from(matrixBody.querySelectorAll('.perm-entry-row'))
+                    .filter(r => !r.classList.contains('d-none'));
+
+                document.querySelectorAll('.col-toggle').forEach(headerCb => {
+                    const action = headerCb.dataset.action;
+                    const boxes = visibleRows.map(r => r.querySelector(`.action-cb[data-action="${action}"]`)).filter(Boolean);
+                    if (boxes.length === 0) {
+                        headerCb.checked = false;
+                        headerCb.indeterminate = false;
+                        return;
+                    }
+                    const checkedCount = boxes.filter(cb => cb.checked).length;
+                    headerCb.checked = checkedCount === boxes.length;
+                    headerCb.indeterminate = checkedCount > 0 && checkedCount < boxes.length;
+                });
+
+                const colAll = document.getElementById('col-all');
+                if (colAll) {
+                    const allBoxes = visibleRows.flatMap(r => Array.from(r.querySelectorAll('.action-cb')));
+                    if (allBoxes.length === 0) {
+                        colAll.checked = false;
+                        colAll.indeterminate = false;
+                    } else {
+                        const checkedCount = allBoxes.filter(cb => cb.checked).length;
+                        colAll.checked = checkedCount === allBoxes.length;
+                        colAll.indeterminate = checkedCount > 0 && checkedCount < allBoxes.length;
+                    }
+                }
+            }
+
+            function syncAllRowAndHeaderStates() {
+                matrixBody?.querySelectorAll('.perm-entry-row').forEach(syncRowAll);
+                updateColumnHeaders();
+            }
+
+            matrixBody?.addEventListener('change', (e) => {
+                const target = e.target;
+                if (!(target instanceof HTMLInputElement)) return;
+                const row = target.closest('.perm-entry-row');
+                if (!row) return;
+
+                if (target.classList.contains('row-all')) {
+                    row.querySelectorAll('.action-cb').forEach(cb => {
+                        cb.checked = target.checked;
+                    });
+                    target.indeterminate = false;
+                } else if (target.classList.contains('action-cb')) {
+                    syncRowAll(row);
+                }
+
+                updateColumnHeaders();
+            });
+
+            matrixBody?.addEventListener('click', (e) => {
+                const btn = e.target.closest('.btn-toggle-submodules');
+                if (!btn) return;
+
+                const moduleId = btn.dataset.moduleId;
+                const icon = btn.querySelector('i');
+                const isCollapsed = icon.classList.contains('bi-chevron-right');
+                icon.classList.toggle('bi-chevron-down', isCollapsed);
+                icon.classList.toggle('bi-chevron-right', !isCollapsed);
+
+                matrixBody.querySelectorAll(`.perm-submodule-row[data-parent-module-id="${moduleId}"]`).forEach(subRow => {
+                    subRow.classList.toggle('collapsed-row', !isCollapsed);
+                });
+                applySearchFilter();
+                updateColumnHeaders();
+            });
+
+            document.querySelectorAll('.col-toggle').forEach(headerCb => {
+                headerCb.addEventListener('change', () => {
+                    const action = headerCb.dataset.action;
+                    matrixBody?.querySelectorAll('.perm-entry-row:not(.d-none)').forEach(row => {
+                        const cb = row.querySelector(`.action-cb[data-action="${action}"]`);
+                        if (cb) cb.checked = headerCb.checked;
+                        syncRowAll(row);
+                    });
+                    updateColumnHeaders();
+                });
+            });
+
+            document.getElementById('col-all')?.addEventListener('change', function () {
+                const checked = this.checked;
+                matrixBody?.querySelectorAll('.perm-entry-row:not(.d-none)').forEach(row => {
+                    row.querySelectorAll('.action-cb').forEach(cb => { cb.checked = checked; });
+                    syncRowAll(row);
+                });
+                updateColumnHeaders();
+            });
+
+            document.getElementById('btn-expand-all')?.addEventListener('click', () => {
+                matrixBody?.querySelectorAll('.btn-toggle-submodules i').forEach(icon => {
+                    icon.classList.add('bi-chevron-down');
+                    icon.classList.remove('bi-chevron-right');
+                });
+                matrixBody?.querySelectorAll('.perm-submodule-row').forEach(r => r.classList.remove('collapsed-row'));
+                applySearchFilter();
+                updateColumnHeaders();
+            });
+
+            document.getElementById('btn-collapse-all')?.addEventListener('click', () => {
+                matrixBody?.querySelectorAll('.btn-toggle-submodules i').forEach(icon => {
+                    icon.classList.remove('bi-chevron-down');
+                    icon.classList.add('bi-chevron-right');
+                });
+                matrixBody?.querySelectorAll('.perm-submodule-row').forEach(r => r.classList.add('collapsed-row'));
+                applySearchFilter();
+                updateColumnHeaders();
+            });
+
+            function applySearchFilter() {
+                const query = (searchInput?.value || '').trim().toLowerCase();
+                if (!matrixBody) return;
+
+                const moduleMatches = new Set();
+                if (query) {
+                    matrixBody.querySelectorAll('.perm-submodule-row').forEach(subRow => {
+                        if ((subRow.dataset.search || '').includes(query)) {
+                            moduleMatches.add(subRow.dataset.parentModuleId);
+                        }
+                    });
+                }
+
+                matrixBody.querySelectorAll('.perm-entry-row').forEach(row => {
+                    const isSub = row.dataset.entity === 'submodule';
+                    const matchesSearch = !query
+                        || (row.dataset.search || '').includes(query)
+                        || (!isSub && moduleMatches.has(row.dataset.moduleId));
+                    const isCollapsed = isSub && row.classList.contains('collapsed-row') && !query;
+                    row.classList.toggle('d-none', !matchesSearch || isCollapsed);
+                });
+            }
+
+            searchInput?.addEventListener('input', () => {
+                applySearchFilter();
+                updateColumnHeaders();
+            });
+
+            roleSelect?.addEventListener('change', async () => {
+                hidePageAlert();
+                const roleId = roleSelect.value;
+
+                const nextUrl = roleId ? `${urls.index}?roleId=${encodeURIComponent(roleId)}` : urls.index;
+                window.history.replaceState(null, '', nextUrl);
+
+                if (!roleId) {
+                    renderMatrix(null);
+                    return;
+                }
+
+                const response = await fetch(`${urls.getMatrix}?roleId=${encodeURIComponent(roleId)}`);
+                if (!response.ok) {
+                    const err = await response.json().catch(() => null);
+                    showPageAlert('danger', err?.message || 'Unable to load role permissions.');
+                    renderMatrix(null);
+                    return;
+                }
+
+                const data = await response.json();
+                renderMatrix(data);
+            });
+
+            saveBtn?.addEventListener('click', async () => {
+                hidePageAlert();
+                const roleId = roleSelect?.value;
+                if (!roleId) return;
+
+                const entries = Array.from(matrixBody.querySelectorAll('.perm-entry-row')).map(row => ({
+                    moduleId: parseInt(row.dataset.moduleId, 10),
+                    subModuleId: row.dataset.subModuleId ? parseInt(row.dataset.subModuleId, 10) : null,
+                    canView: row.querySelector('[data-action="canView"]').checked,
+                    canAdd: row.querySelector('[data-action="canAdd"]').checked,
+                    canEdit: row.querySelector('[data-action="canEdit"]').checked,
+                    canDelete: row.querySelector('[data-action="canDelete"]').checked
+                }));
+
+                saveBtn.disabled = true;
+                try {
+                    const response = await fetch(urls.save, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'RequestVerificationToken': antiForgeryToken
+                        },
+                        body: JSON.stringify({ roleId, entries })
+                    });
+
+                    if (response.ok) {
+                        const ok = await response.json().catch(() => null);
+                        showPageAlert('success', ok?.message || 'Permissions saved successfully.');
+                        return;
+                    }
+
+                    const err = await response.json().catch(() => null);
+                    showPageAlert('danger', err?.message || 'Unable to save permissions.');
+                } finally {
+                    saveBtn.disabled = false;
+                }
+            });
+
+            function showPageAlert(type, message) {
+                const alertEl = document.getElementById('page-alert');
+                alertEl.className = `alert alert-${type} alert-dismissible fade show`;
+                document.getElementById('page-alert-text').textContent = message;
+            }
+
+            window.hidePageAlert = function () {
+                document.getElementById('page-alert').classList.add('d-none');
+            };
+
+            if (currentMatrix) {
+                renderMatrix(currentMatrix);
+            }
+        })();
+    </script>
+}

@@ -1,3 +1,4 @@
+using Iats.Modules.Identity.Api.Filters;
 using Iats.Modules.Identity.Api.ViewModels;
 using Iats.Modules.Identity.Application;
 using Microsoft.AspNetCore.Authorization;
@@ -9,12 +10,17 @@ namespace Iats.Modules.Identity.Api.Controllers;
 public sealed class AccountController(IIdentityService identityService) : Controller
 {
     [HttpGet("Login")]
-    public IActionResult Login(string? returnUrl = null) => View(new LoginViewModel());
+    public IActionResult Login(string? returnUrl = null)
+    {
+        ViewData["ReturnUrl"] = returnUrl;
+        return View(new LoginViewModel());
+    }
 
     [HttpPost("Login")]
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> Login(LoginViewModel model, string? returnUrl = null)
     {
+        ViewData["ReturnUrl"] = returnUrl;
         if (!ModelState.IsValid)
             return View(model);
 
@@ -26,7 +32,7 @@ public sealed class AccountController(IIdentityService identityService) : Contro
             return View(model);
         }
 
-        return LocalRedirect(returnUrl ?? "/Assets");
+        return LocalRedirect(returnUrl ?? "/");
     }
 
     [HttpGet("Register")]
@@ -36,6 +42,12 @@ public sealed class AccountController(IIdentityService identityService) : Contro
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> Register(RegisterViewModel model)
     {
+        if (model.ConfirmPassword is not null
+            && !string.Equals(model.Password, model.ConfirmPassword, StringComparison.Ordinal))
+        {
+            ModelState.AddModelError(nameof(model.ConfirmPassword), "Passwords do not match.");
+        }
+
         if (!ModelState.IsValid)
             return View(model);
 
@@ -46,6 +58,7 @@ public sealed class AccountController(IIdentityService identityService) : Contro
             return View(model);
         }
 
+        TempData["SuccessMessage"] = "Account created successfully. Please sign in.";
         return RedirectToAction(nameof(Login));
     }
 
@@ -62,7 +75,7 @@ public sealed class AccountController(IIdentityService identityService) : Contro
 
     #region Roles
     [HttpGet("Roles")]
-    //[Authorize(Policy = IdentityPermissions.ManageUsers)]
+    [RequireIdentityAccess]
     public async Task<IActionResult> RoleManagement(Guid? editId = null, CancellationToken cancellationToken = default)
     {
         var roles = await identityService.GetRolesAsync(cancellationToken);
@@ -86,7 +99,7 @@ public sealed class AccountController(IIdentityService identityService) : Contro
     }
 
     [HttpPost("Roles/Create")]
-    //[Authorize(Policy = IdentityPermissions.ManageUsers)]
+    [RequireIdentityAccess]
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> CreateRole(string newRoleName, CancellationToken cancellationToken = default)
     {
@@ -100,7 +113,7 @@ public sealed class AccountController(IIdentityService identityService) : Contro
     }
 
     [HttpPost("Roles/Update")]
-    //[Authorize(Policy = IdentityPermissions.ManageUsers)]
+    [RequireIdentityAccess]
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> UpdateRole(Guid editRoleId, string editRoleName, CancellationToken cancellationToken = default)
     {
@@ -116,7 +129,7 @@ public sealed class AccountController(IIdentityService identityService) : Contro
     }
 
     [HttpPost("Roles/Delete/{id:guid}")]
-    //[Authorize(Policy = IdentityPermissions.ManageUsers)]
+    [RequireIdentityAccess]
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> DeleteRole(Guid id, CancellationToken cancellationToken = default)
     {

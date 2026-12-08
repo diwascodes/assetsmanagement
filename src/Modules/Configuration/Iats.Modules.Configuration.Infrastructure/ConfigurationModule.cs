@@ -18,6 +18,8 @@ public static class ConfigurationModule
                    .UseSnakeCaseNamingConvention());
         services.AddScoped<ILookupValueRepository, LookupValueRepository>();
         services.AddScoped<ILookupValueService, LookupValueService>();
+        services.AddPermissionPolicy(ConfigurationPermissions.Read);
+        services.AddPermissionPolicy(ConfigurationPermissions.Write);
         return services;
     }
 }

@@ -17,6 +17,7 @@ public sealed class AssetsUiController(IAssetService assetService) : Controller
 
     // Displays the create form only; submission is not wired up yet.
     [HttpGet("Create")]
+    [Authorize(Policy = AssetsPermissions.Add)]
     public IActionResult Create() => View();
 
     [HttpGet("Details/{id:guid}")]

@@ -6,7 +6,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace Iats.Modules.Configuration.Api.Controllers;
 
 [Route("Configuration")]
-//[Authorize(Policy = ConfigurationPermissions.Read)]
+[Authorize(Policy = ConfigurationPermissions.Read)]
 public sealed class LookupValuesUiController(ILookupValueService lookupValueService) : Controller
 {
     [HttpGet("")]

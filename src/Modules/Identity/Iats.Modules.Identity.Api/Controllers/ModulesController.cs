@@ -1,4 +1,5 @@
 using System.Net;
+using Iats.Modules.Identity.Api.Filters;
 using Iats.Modules.Identity.Application;
 using Iats.SharedKernel;
 using Microsoft.AspNetCore.Mvc;
@@ -6,7 +7,11 @@ using Microsoft.AspNetCore.Mvc;
 namespace Iats.Modules.Identity.Api.Controllers;
 
 [Route("Account/Modules")]
-public sealed class ModulesController(IModuleService moduleService) : Controller
+[RequireIdentityAccess]
+public sealed class ModulesController(
+    IModuleService moduleService,
+    IIdentityService identityService,
+    IPermissionCacheInvalidator cacheInvalidator) : Controller
 {
     [HttpGet("")]
     public IActionResult Index() => View();
@@ -90,6 +95,9 @@ public sealed class ModulesController(IModuleService moduleService) : Controller
     public async Task<IActionResult> UpdateModule(int id, [FromBody] SaveModuleRequest request, CancellationToken cancellationToken)
     {
         var result = await moduleService.UpdateModuleAsync(id, request, cancellationToken);
+        if (result.IsSuccess)
+            await InvalidateAllRoleCachesAsync(cancellationToken);
+
         return result.IsSuccess ? Ok(result.Value) : MapFailure(result.Error);
     }
 
@@ -98,6 +106,9 @@ public sealed class ModulesController(IModuleService moduleService) : Controller
     public async Task<IActionResult> DeleteModule(int id, CancellationToken cancellationToken)
     {
         var result = await moduleService.DeleteModuleAsync(id, cancellationToken);
+        if (result.IsSuccess)
+            await InvalidateAllRoleCachesAsync(cancellationToken);
+
         return result.IsSuccess ? Ok() : MapFailure(result.Error);
     }
 
@@ -114,6 +125,9 @@ public sealed class ModulesController(IModuleService moduleService) : Controller
     public async Task<IActionResult> UpdateSubModule(int id, [FromBody] SaveSubModuleRequest request, CancellationToken cancellationToken)
     {
         var result = await moduleService.UpdateSubModuleAsync(id, request, cancellationToken);
+        if (result.IsSuccess)
+            await InvalidateAllRoleCachesAsync(cancellationToken);
+
         return result.IsSuccess ? Ok(result.Value) : MapFailure(result.Error);
     }
 
@@ -122,7 +136,16 @@ public sealed class ModulesController(IModuleService moduleService) : Controller
     public async Task<IActionResult> DeleteSubModule(int id, CancellationToken cancellationToken)
     {
         var result = await moduleService.DeleteSubModuleAsync(id, cancellationToken);
+        if (result.IsSuccess)
+            await InvalidateAllRoleCachesAsync(cancellationToken);
+
         return result.IsSuccess ? Ok() : MapFailure(result.Error);
+    }
+
+    private async Task InvalidateAllRoleCachesAsync(CancellationToken cancellationToken)
+    {
+        var roles = await identityService.GetRolesAsync(cancellationToken);
+        cacheInvalidator.InvalidateAllRoles(roles.Select(r => r.Name));
     }
 
     private IActionResult MapFailure(Error error) => error.Type switch

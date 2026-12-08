@@ -117,6 +117,8 @@ public sealed class IdentityService(
 
             cacheService.Remove($"role-permissions:{previousName}");
             cacheService.Remove($"role-permissions:{trimmedName}");
+            cacheService.Remove($"role-module-permissions:{previousName}");
+            cacheService.Remove($"role-module-permissions:{trimmedName}");
         }
 
         return Result.Success(new RoleDto(role.Id, role.Name ?? trimmedName));
@@ -149,6 +151,7 @@ public sealed class IdentityService(
             }
 
             cacheService.Remove($"role-permissions:{roleName}");
+            cacheService.Remove($"role-module-permissions:{roleName}");
         }
 
         return Result.Success();

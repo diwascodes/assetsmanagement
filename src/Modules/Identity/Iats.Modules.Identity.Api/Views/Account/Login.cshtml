@@ -1,20 +1,64 @@
 @using Iats.Modules.Identity.Api.ViewModels
 @model LoginViewModel
 @{
-    ViewData["Title"] = "Log in";
+    Layout = "_AuthLayout";
+    ViewData["Title"] = "Sign In";
 }
 
-<h1>Log in</h1>
+@if (TempData["SuccessMessage"] is string successMessage)
+{
+    <div class="alert alert-success alert-dismissible fade show py-2 small" role="alert">
+        <i class="bi bi-check-circle me-1"></i> @successMessage
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+    </div>
+}
 
-<form asp-controller="Account" asp-action="Login" method="post">
-    <div>
-        <label asp-for="Email"></label>
-        <input asp-for="Email" />
+<div asp-validation-summary="ModelOnly" class="alert alert-danger py-2 small" role="alert"></div>
+
+<form asp-controller="Account" asp-action="Login" asp-route-returnUrl="@ViewData["ReturnUrl"]" method="post" id="login-form" novalidate>
+    @Html.AntiForgeryToken()
+
+    <div class="mb-3">
+        <label asp-for="Email" class="form-label fw-medium small">Email address</label>
+        <div class="input-group auth-input-group">
+            <span class="input-group-text"><i class="bi bi-envelope"></i></span>
+            <input asp-for="Email" class="form-control" autocomplete="username" placeholder="name@company.com" autofocus />
+        </div>
+        <span asp-validation-for="Email" class="text-danger small"></span>
     </div>
-    <div>
-        <label asp-for="Password"></label>
-        <input asp-for="Password" type="password" />
+
+    <div class="mb-4">
+        <label asp-for="Password" class="form-label fw-medium small">Password</label>
+        <div class="input-group auth-input-group">
+            <span class="input-group-text"><i class="bi bi-lock"></i></span>
+            <input asp-for="Password" id="login-password" type="password" class="form-control" autocomplete="current-password" placeholder="Enter your password" />
+            <button type="button" class="btn btn-outline-secondary btn-toggle-password" data-toggle-password="login-password" aria-label="Toggle password visibility">
+                <i class="bi bi-eye"></i>
+            </button>
+        </div>
+        <span asp-validation-for="Password" class="text-danger small"></span>
     </div>
-    <div asp-validation-summary="All"></div>
-    <button type="submit">Log in</button>
+
+    <div class="d-grid mb-4">
+        <button type="submit" id="btn-login-submit" class="btn btn-primary auth-submit-btn">
+          Sign In
+        </button>
+    </div>
+
+    <div class="text-center small text-muted pt-3 border-top">
+        Don't have an account?
+        <a asp-controller="Account" asp-action="Register" class="fw-medium text-decoration-none ms-1">Create an account</a>
+    </div>
 </form>
+
+@section Scripts {
+    <script>
+        document.getElementById('login-form')?.addEventListener('submit', function () {
+            if ($(this).valid()) {
+                const btn = document.getElementById('btn-login-submit');
+                btn.disabled = true;
+                btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>Signing in...';
+            }
+        });
+    </script>
+}

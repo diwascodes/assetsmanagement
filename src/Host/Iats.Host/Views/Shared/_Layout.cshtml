@@ -1,13 +1,69 @@
+@using Iats.Infrastructure.Common.Authorization
+@using Iats.Modules.Assets.Application
+@using Iats.Modules.Configuration.Application
+@using Iats.Modules.Identity.Application
+@inject IModuleService ModuleService
+@inject IRolePermissionService RolePermissionService
 @{
     var controller = ViewContext.RouteData.Values["controller"]?.ToString();
     var action = ViewContext.RouteData.Values["action"]?.ToString();
+    var routeModuleCode = ViewContext.RouteData.Values["moduleCode"]?.ToString();
+    var routeSubModuleCode = ViewContext.RouteData.Values["subModuleCode"]?.ToString();
 
     string Active(string c, string? a = null) =>
         string.Equals(controller, c, StringComparison.OrdinalIgnoreCase)
         && (a is null || string.Equals(action, a, StringComparison.OrdinalIgnoreCase))
             ? "active" : string.Empty;
 
+    var isAuthenticated = User.Identity?.IsAuthenticated == true;
+    var isAdmin = isAuthenticated && User.IsInRole("Admin");
+
+    bool hasConfiguredPermissions = true;
+    IReadOnlyList<ModuleDto> dynamicModules = [];
+    try
+    {
+        hasConfiguredPermissions = await RolePermissionService.HasAnyConfiguredPermissionsAsync();
+        if (isAuthenticated)
+        {
+            var builtInModuleCodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "ASSETS", "ASSET", "CATALOG",
+                "CONFIGURATION", "CONFIG", "LOOKUP",
+                "IDENTITY", "ACCOUNT", "SECURITY", "ADMINISTRATION", "USER_MANAGEMENT"
+            };
+
+            var tree = await ModuleService.GetTreeAsync();
+            dynamicModules = tree
+                .Where(m => m.IsActive && !builtInModuleCodes.Contains(m.Code))
+                .ToList();
+        }
+    }
+    catch
+    {
+        // Keep layout rendering resilient if module/permission tables are not yet initialized.
+        hasConfiguredPermissions = false;
+    }
+
+    var canViewAssets = isAuthenticated && User.HasPermission(AssetsPermissions.Read);
+    var canAddAsset = isAuthenticated && (User.HasPermission(AssetsPermissions.Add) || User.HasPermission(AssetsPermissions.Write));
+    var canViewLookup = isAuthenticated && User.HasPermission(ConfigurationPermissions.Read);
+    var canManageIdentity = isAuthenticated
+        ? (isAdmin || User.HasPermission(IdentityPermissions.ManageUsers) || !hasConfiguredPermissions)
+        : !hasConfiguredPermissions;
+
     var assetsOpen = string.Equals(controller, "AssetsUi", StringComparison.OrdinalIgnoreCase);
+
+    var accessibleDynamicModules = dynamicModules
+        .Select(m => new
+        {
+            Module = m,
+            HasModuleView = User.HasModulePermission(m.Code, PermissionAction.View),
+            VisibleSubs = m.SubModules
+                .Where(s => s.IsActive && User.HasSubModulePermission(m.Code, s.Code, PermissionAction.View))
+                .ToList()
+        })
+        .Where(x => x.HasModuleView || x.VisibleSubs.Count > 0)
+        .ToList();
 }
 <!DOCTYPE html>
 <html lang="en">
@@ -48,10 +104,10 @@
                 <li class="nav-item dropdown user-menu">
                     <a href="#" class="nav-link dropdown-toggle" data-bs-toggle="dropdown">
                         <i class="bi bi-person-circle"></i>
-                        <span class="d-none d-md-inline">@(User.Identity?.IsAuthenticated == true ? User.Identity.Name : "Guest")</span>
+                        <span class="d-none d-md-inline">@(isAuthenticated ? User.Identity!.Name : "Guest")</span>
                     </a>
                     <ul class="dropdown-menu dropdown-menu-end">
-                        @if (User.Identity?.IsAuthenticated == true)
+                        @if (isAuthenticated)
                         {
                             <li>
                                 <form asp-controller="Account" asp-action="Logout" method="post" class="px-3 py-1">
@@ -90,61 +146,128 @@
                         </a>
                     </li>
 
-                    <li class="nav-header">CATALOG</li>
-                    <li class="nav-item @(assetsOpen ? "menu-open" : "")">
-                        <a href="#" class="nav-link @(assetsOpen ? "active" : "")">
-                            <i class="nav-icon bi bi-box-seam"></i>
-                            <p>Assets <i class="nav-arrow bi bi-chevron-right"></i></p>
-                        </a>
-                        <ul class="nav nav-treeview">
-                            <li class="nav-item">
-                                <a asp-controller="AssetsUi" asp-action="Index" class="nav-link @Active("AssetsUi", "Index")">
-                                    <i class="nav-icon bi bi-circle"></i>
-                                    <p>All Assets</p>
-                                </a>
-                            </li>
-                            <li class="nav-item">
-                                <a asp-controller="AssetsUi" asp-action="Create" class="nav-link @Active("AssetsUi", "Create")">
-                                    <i class="nav-icon bi bi-circle"></i>
-                                    <p>Create Asset</p>
-                                </a>
-                            </li>
-                        </ul>
-                    </li>
+                    @if (canViewAssets || canAddAsset)
+                    {
+                        <li class="nav-header">CATALOG</li>
+                        <li class="nav-item @(assetsOpen ? "menu-open" : "")">
+                            <a href="#" class="nav-link @(assetsOpen ? "active" : "")">
+                                <i class="nav-icon bi bi-box-seam"></i>
+                                <p>Assets <i class="nav-arrow bi bi-chevron-right"></i></p>
+                            </a>
+                            <ul class="nav nav-treeview">
+                                @if (canViewAssets)
+                                {
+                                    <li class="nav-item">
+                                        <a asp-controller="AssetsUi" asp-action="Index" class="nav-link @Active("AssetsUi", "Index")">
+                                            <i class="nav-icon bi bi-circle"></i>
+                                            <p>All Assets</p>
+                                        </a>
+                                    </li>
+                                }
+                                @if (canAddAsset)
+                                {
+                                    <li class="nav-item">
+                                        <a asp-controller="AssetsUi" asp-action="Create" class="nav-link @Active("AssetsUi", "Create")">
+                                            <i class="nav-icon bi bi-circle"></i>
+                                            <p>Create Asset</p>
+                                        </a>
+                                    </li>
+                                }
+                            </ul>
+                        </li>
+                    }
 
-                    <li class="nav-header">CONFIGURATION</li>
-                    <li class="nav-item">
-                        <a asp-controller="LookupValuesUi" asp-action="Index" class="nav-link @Active("LookupValuesUi", "Index")">
-                            <i class="nav-icon bi bi-sliders"></i>
-                            <p>Lookup Values</p>
-                        </a>
-                    </li>
+                    @if (canViewLookup)
+                    {
+                        <li class="nav-header">CONFIGURATION</li>
+                        <li class="nav-item">
+                            <a asp-controller="LookupValuesUi" asp-action="Index" class="nav-link @Active("LookupValuesUi", "Index")">
+                                <i class="nav-icon bi bi-sliders"></i>
+                                <p>Lookup Values</p>
+                            </a>
+                        </li>
+                    }
+
+                    @if (accessibleDynamicModules.Count > 0)
+                    {
+                        <li class="nav-header">MODULES</li>
+                        @foreach (var entry in accessibleDynamicModules)
+                        {
+                            var mod = entry.Module;
+                            var isModActive = string.Equals(controller, "ModuleAccess", StringComparison.OrdinalIgnoreCase)
+                                && string.Equals(routeModuleCode, mod.Code, StringComparison.OrdinalIgnoreCase);
+
+                            if (entry.VisibleSubs.Count > 0)
+                            {
+                                <li class="nav-item @(isModActive ? "menu-open" : "")">
+                                    <a href="#" class="nav-link @(isModActive ? "active" : "")">
+                                        <i class="nav-icon bi bi-grid"></i>
+                                        <p>@mod.Name <i class="nav-arrow bi bi-chevron-right"></i></p>
+                                    </a>
+                                    <ul class="nav nav-treeview">
+                                        @foreach (var sub in entry.VisibleSubs)
+                                        {
+                                            var isSubActive = isModActive
+                                                && string.Equals(routeSubModuleCode, sub.Code, StringComparison.OrdinalIgnoreCase);
+                                            <li class="nav-item">
+                                                <a asp-controller="ModuleAccess" asp-action="Index" asp-route-moduleCode="@mod.Code" asp-route-subModuleCode="@sub.Code" class="nav-link @(isSubActive ? "active" : "")">
+                                                    <i class="nav-icon bi bi-circle"></i>
+                                                    <p>@sub.Name</p>
+                                                </a>
+                                            </li>
+                                        }
+                                    </ul>
+                                </li>
+                            }
+                            else
+                            {
+                                <li class="nav-item">
+                                    <a asp-controller="ModuleAccess" asp-action="Index" asp-route-moduleCode="@mod.Code" class="nav-link @(isModActive ? "active" : "")">
+                                        <i class="nav-icon bi bi-grid"></i>
+                                        <p>@mod.Name</p>
+                                    </a>
+                                </li>
+                            }
+                        }
+                    }
 
                     <li class="nav-header">ACCOUNT</li>
-                    <li class="nav-item">
-                        <a asp-controller="Modules" asp-action="Index" class="nav-link @Active("Modules", "Index")">
-                            <i class="nav-icon bi bi-diagram-3"></i>
-                            <p>Modules</p>
-                        </a>
-                    </li>
-                    <li class="nav-item">
-                        <a asp-controller="Account" asp-action="RoleManagement" class="nav-link @Active("Account", "RoleManagement")">
-                            <i class="nav-icon bi bi-person-badge"></i>
-                            <p>Roles</p>
-                        </a>
-                    </li>
-                    <li class="nav-item">
-                        <a asp-controller="Account" asp-action="Login" class="nav-link @Active("Account", "Login")">
-                            <i class="nav-icon bi bi-box-arrow-in-right"></i>
-                            <p>Log in</p>
-                        </a>
-                    </li>
-                    <li class="nav-item">
-                        <a asp-controller="Account" asp-action="Register" class="nav-link @Active("Account", "Register")">
-                            <i class="nav-icon bi bi-person-plus"></i>
-                            <p>Register</p>
-                        </a>
-                    </li>
+                    @if (canManageIdentity)
+                    {
+                        <li class="nav-item">
+                            <a asp-controller="Modules" asp-action="Index" class="nav-link @Active("Modules", "Index")">
+                                <i class="nav-icon bi bi-diagram-3"></i>
+                                <p>Modules</p>
+                            </a>
+                        </li>
+                        <li class="nav-item">
+                            <a asp-controller="Account" asp-action="RoleManagement" class="nav-link @Active("Account", "RoleManagement")">
+                                <i class="nav-icon bi bi-person-badge"></i>
+                                <p>Roles</p>
+                            </a>
+                        </li>
+                        <li class="nav-item">
+                            <a asp-controller="RolePermissions" asp-action="Index" class="nav-link @Active("RolePermissions", "Index")">
+                                <i class="nav-icon bi bi-shield-check"></i>
+                                <p>Role Permissions</p>
+                            </a>
+                        </li>
+                    }
+                    @if (!isAuthenticated)
+                    {
+                        <li class="nav-item">
+                            <a asp-controller="Account" asp-action="Login" class="nav-link @Active("Account", "Login")">
+                                <i class="nav-icon bi bi-box-arrow-in-right"></i>
+                                <p>Log in</p>
+                            </a>
+                        </li>
+                        <li class="nav-item">
+                            <a asp-controller="Account" asp-action="Register" class="nav-link @Active("Account", "Register")">
+                                <i class="nav-icon bi bi-person-plus"></i>
+                                <p>Register</p>
+                            </a>
+                        </li>
+                    }
                     <li class="nav-item">
                         <a asp-controller="Home" asp-action="Privacy" class="nav-link @Active("Home", "Privacy")">
                             <i class="nav-icon bi bi-shield-lock"></i>

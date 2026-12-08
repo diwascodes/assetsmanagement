@@ -41,7 +41,7 @@ public sealed class AssetCategoriesController(IAssetCategoryService categoryServ
     }
 
     [HttpPost]
-    [Authorize(Policy = AssetsPermissions.Write)]
+    [Authorize(Policy = AssetsPermissions.Add)]
     public async Task<IActionResult> Create(CreateAssetCategoryRequest request, CancellationToken cancellationToken)
     {
         var validationErrors = CreateAssetCategoryRequestValidator.Validate(request);
@@ -55,7 +55,7 @@ public sealed class AssetCategoriesController(IAssetCategoryService categoryServ
     }
 
     [HttpPut("{id:guid}")]
-    [Authorize(Policy = AssetsPermissions.Write)]
+    [Authorize(Policy = AssetsPermissions.Edit)]
     public async Task<IActionResult> Update(Guid id, UpdateAssetCategoryRequest request, CancellationToken cancellationToken)
     {
         var result = await categoryService.UpdateAsync(id, request, cancellationToken);
@@ -63,7 +63,6 @@ public sealed class AssetCategoriesController(IAssetCategoryService categoryServ
     }
 
     [HttpDelete("{id:guid}")]
-    [Authorize(Policy = AuthorizationExtensions.AdminRolePolicy)]
     [Authorize(Policy = AssetsPermissions.Delete)]
     public async Task<IActionResult> Delete(Guid id, CancellationToken cancellationToken)
     {

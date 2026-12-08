@@ -49,7 +49,7 @@
             <tr>
                 <th>Name</th>
                @*  <th>Id</th> *@
-                <th style="width: 220px">Actions</th>
+                <th style="width: 320px">Actions</th>
             </tr>
             </thead>
             <tbody>
@@ -82,6 +82,9 @@
                      @*    <td class="text-muted align-middle"><code>@role.Id</code></td> *@
                         <td class="align-middle">
                             <div class="d-flex gap-2">
+                                <a asp-controller="RolePermissions" asp-action="Index" asp-route-roleId="@role.Id" class="btn btn-sm btn-outline-success">
+                                    <i class="bi bi-shield-check"></i> Permissions
+                                </a>
                                 <a asp-controller="Account" asp-action="RoleManagement" asp-route-editId="@role.Id" class="btn btn-sm btn-outline-primary">
                                     <i class="bi bi-pencil"></i> Edit
                                 </a>

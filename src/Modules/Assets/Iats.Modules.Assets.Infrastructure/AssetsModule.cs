@@ -25,8 +25,18 @@ public static class AssetsModule
         services.AddScoped<IAssetCategoryService, AssetCategoryService>();
 
         services.AddPermissionPolicy(AssetsPermissions.Read);
-        services.AddPermissionPolicy(AssetsPermissions.Write);
         services.AddPermissionPolicy(AssetsPermissions.Delete);
+        services.AddAuthorizationBuilder()
+            .AddPolicy(AssetsPermissions.Write, policy => policy.RequireAssertion(ctx =>
+                ctx.User.HasPermission(AssetsPermissions.Write)
+                || ctx.User.HasPermission(AssetsPermissions.Add)
+                || ctx.User.HasPermission(AssetsPermissions.Edit)))
+            .AddPolicy(AssetsPermissions.Add, policy => policy.RequireAssertion(ctx =>
+                ctx.User.HasPermission(AssetsPermissions.Add)
+                || ctx.User.HasPermission(AssetsPermissions.Write)))
+            .AddPolicy(AssetsPermissions.Edit, policy => policy.RequireAssertion(ctx =>
+                ctx.User.HasPermission(AssetsPermissions.Edit)
+                || ctx.User.HasPermission(AssetsPermissions.Write)));
 
         return services;
     }

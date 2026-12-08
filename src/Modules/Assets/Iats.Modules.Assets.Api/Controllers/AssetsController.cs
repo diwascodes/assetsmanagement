@@ -29,7 +29,7 @@ public sealed class AssetsController(IAssetService assetService) : ControllerBas
     }
 
     [HttpPost]
-    [Authorize(Policy = AssetsPermissions.Write)]
+    [Authorize(Policy = AssetsPermissions.Add)]
     public async Task<IActionResult> Create(CreateAssetRequest request, CancellationToken cancellationToken)
     {
         var validationErrors = CreateAssetRequestValidator.Validate(request);
@@ -43,7 +43,7 @@ public sealed class AssetsController(IAssetService assetService) : ControllerBas
     }
 
     [HttpPut("{id:guid}")]
-    [Authorize(Policy = AssetsPermissions.Write)]
+    [Authorize(Policy = AssetsPermissions.Edit)]
     public async Task<IActionResult> Update(Guid id, UpdateAssetRequest request, CancellationToken cancellationToken)
     {
         var result = await assetService.UpdateAsync(id, request, cancellationToken);
@@ -51,7 +51,6 @@ public sealed class AssetsController(IAssetService assetService) : ControllerBas
     }
 
     [HttpDelete("{id:guid}")]
-    [Authorize(Policy = AuthorizationExtensions.AdminRolePolicy)]
     [Authorize(Policy = AssetsPermissions.Delete)]
     public async Task<IActionResult> Delete(Guid id, CancellationToken cancellationToken)
     {

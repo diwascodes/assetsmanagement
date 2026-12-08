@@ -1,7 +1,6 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
-    <Compile Remove="ConfigurationPermissions.cs" />
     <Compile Remove="ConfigurationSettingDto.cs" />
     <Compile Remove="IConfigurationService.cs" />
     <Compile Remove="IConfigurationUnitOfWork.cs" />

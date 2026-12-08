@@ -10,6 +10,7 @@ public sealed class IdentityDbContext(DbContextOptions<IdentityDbContext> option
     public DbSet<RolePermission> RolePermissions => Set<RolePermission>();
     public DbSet<AppModule> Modules => Set<AppModule>();
     public DbSet<AppSubModule> SubModules => Set<AppSubModule>();
+    public DbSet<RoleModulePermission> RoleModulePermissions => Set<RoleModulePermission>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {

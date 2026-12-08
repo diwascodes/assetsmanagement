@@ -1,20 +1,147 @@
 @using Iats.Modules.Identity.Api.ViewModels
 @model RegisterViewModel
 @{
-    ViewData["Title"] = "Register";
+    Layout = "_AuthLayout";
+    ViewData["Title"] = "Create Account";
 }
 
-<h1>Register</h1>
+<div class="mb-4">
+    <h1 class="h3 fw-semibold mb-1">Create an account</h1>
+    <p class="text-muted small mb-0">Fill in your details below to register.</p>
+</div>
 
-<form asp-controller="Account" asp-action="Register" method="post">
-    <div>
-        <label asp-for="Email"></label>
-        <input asp-for="Email" />
+<div asp-validation-summary="ModelOnly" class="alert alert-danger py-2 small" role="alert"></div>
+
+<form asp-controller="Account" asp-action="Register" method="post" id="register-form" novalidate>
+    @Html.AntiForgeryToken()
+
+    <div class="mb-3">
+        <label asp-for="Email" class="form-label fw-medium small">Email address</label>
+        <div class="input-group auth-input-group">
+            <span class="input-group-text"><i class="bi bi-envelope"></i></span>
+            <input asp-for="Email" class="form-control" autocomplete="email" placeholder="name@company.com" autofocus />
+        </div>
+        <span asp-validation-for="Email" class="text-danger small"></span>
     </div>
-    <div>
-        <label asp-for="Password"></label>
-        <input asp-for="Password" type="password" />
+
+    <div class="mb-3">
+        <label asp-for="Password" class="form-label fw-medium small">Password</label>
+        <div class="input-group auth-input-group">
+            <span class="input-group-text"><i class="bi bi-lock"></i></span>
+            <input asp-for="Password" id="register-password" type="password" class="form-control" autocomplete="new-password" placeholder="Minimum 8 characters" />
+            <button type="button" class="btn btn-outline-secondary btn-toggle-password" data-toggle-password="register-password" aria-label="Toggle password visibility">
+                <i class="bi bi-eye"></i>
+            </button>
+        </div>
+        <span asp-validation-for="Password" class="text-danger small"></span>
+
+        <div class="mt-2">
+            <div class="password-strength-bar">
+                <div id="password-strength-fill" class="password-strength-fill"></div>
+            </div>
+            <div class="d-flex justify-content-between mt-1">
+                <small id="password-strength-label" class="text-muted">Use at least 8 characters with letters, numbers &amp; symbols.</small>
+            </div>
+        </div>
     </div>
-    <div asp-validation-summary="All"></div>
-    <button type="submit">Register</button>
+
+    <div class="mb-4">
+        <label asp-for="ConfirmPassword" class="form-label fw-medium small">Confirm password</label>
+        <div class="input-group auth-input-group">
+            <span class="input-group-text"><i class="bi bi-lock-fill"></i></span>
+            <input asp-for="ConfirmPassword" id="register-confirm-password" type="password" class="form-control" autocomplete="new-password" placeholder="Re-enter your password" required />
+            <button type="button" class="btn btn-outline-secondary btn-toggle-password" data-toggle-password="register-confirm-password" aria-label="Toggle confirm password visibility">
+                <i class="bi bi-eye"></i>
+            </button>
+        </div>
+        <span asp-validation-for="ConfirmPassword" class="text-danger small"></span>
+        <div id="confirm-match-feedback" class="small mt-1 d-none"></div>
+    </div>
+
+    <div class="d-grid mb-4">
+        <button type="submit" id="btn-register-submit" class="btn btn-primary auth-submit-btn">
+            <i class="bi bi-person-plus me-2"></i>Create Account
+        </button>
+    </div>
+
+    <div class="text-center small text-muted pt-3 border-top">
+        Already have an account?
+        <a asp-controller="Account" asp-action="Login" class="fw-medium text-decoration-none ms-1">Sign in</a>
+    </div>
 </form>
+
+@section Scripts {
+    <script>
+        (function () {
+            const passwordInput = document.getElementById('register-password');
+            const confirmInput = document.getElementById('register-confirm-password');
+            const strengthFill = document.getElementById('password-strength-fill');
+            const strengthLabel = document.getElementById('password-strength-label');
+            const matchFeedback = document.getElementById('confirm-match-feedback');
+            const form = document.getElementById('register-form');
+
+            function updateStrength(val) {
+                let score = 0;
+                if (val.length >= 8) score++;
+                if (/[A-Z]/.test(val) && /[a-z]/.test(val)) score++;
+                if (/\d/.test(val)) score++;
+                if (/[^A-Za-z0-9]/.test(val)) score++;
+
+                const states = [
+                    { width: '0%', color: '#e2e8f0', text: 'Use at least 8 characters with letters, numbers & symbols.', cls: 'text-muted' },
+                    { width: '25%', color: '#dc3545', text: 'Weak password', cls: 'text-danger' },
+                    { width: '50%', color: '#fd7e14', text: 'Fair password', cls: 'text-warning' },
+                    { width: '75%', color: '#0d6efd', text: 'Good password', cls: 'text-primary' },
+                    { width: '100%', color: '#198754', text: 'Strong password', cls: 'text-success' }
+                ];
+
+                const state = val.length === 0 ? states[0] : states[Math.max(1, score)];
+                strengthFill.style.width = state.width;
+                strengthFill.style.backgroundColor = state.color;
+                strengthLabel.textContent = state.text;
+                strengthLabel.className = state.cls;
+            }
+
+            function checkMatch() {
+                const pwd = passwordInput.value;
+                const confirm = confirmInput.value;
+                if (!confirm) {
+                    matchFeedback.classList.add('d-none');
+                    confirmInput.setCustomValidity('');
+                    return true;
+                }
+
+                matchFeedback.classList.remove('d-none');
+                if (pwd === confirm) {
+                    matchFeedback.textContent = 'Passwords match.';
+                    matchFeedback.className = 'small mt-1 text-success';
+                    confirmInput.setCustomValidity('');
+                    return true;
+                } else {
+                    matchFeedback.textContent = 'Passwords do not match.';
+                    matchFeedback.className = 'small mt-1 text-danger';
+                    confirmInput.setCustomValidity('Passwords do not match.');
+                    return false;
+                }
+            }
+
+            passwordInput?.addEventListener('input', () => {
+                updateStrength(passwordInput.value);
+                checkMatch();
+            });
+            confirmInput?.addEventListener('input', checkMatch);
+
+            form?.addEventListener('submit', function (e) {
+                if (!checkMatch()) {
+                    e.preventDefault();
+                    return;
+                }
+                if ($(this).valid()) {
+                    const btn = document.getElementById('btn-register-submit');
+                    btn.disabled = true;
+                    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>Creating account...';
+                }
+            });
+        })();
+    </script>
+}
