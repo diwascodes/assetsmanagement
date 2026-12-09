@@ -7,7 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace Iats.Modules.Identity.Api.Controllers;
 
 [Route("Account/RolePermissions")]
-[RequireIdentityAccess]
+//[RequireIdentityAccess]
 public sealed class RolePermissionsController(
     IIdentityService identityService,
     IRolePermissionService rolePermissionService) : Controller

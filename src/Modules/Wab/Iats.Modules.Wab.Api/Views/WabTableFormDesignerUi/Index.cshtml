@@ -1,0 +1,284 @@
+@using Iats.Infrastructure.Common.Authorization
+@using Iats.Modules.Wab.Api.Models
+@using Iats.Modules.Wab.Application
+@model WabTableFormDesignerViewModel
+@{
+    ViewData["Title"] = "Table Form Designer";
+    ViewData["Breadcrumb"] = "WAB Studio";
+    ViewData["BreadcrumbController"] = "WabTableDesignerUi";
+
+    var canSave = User.IsInRole("Admin") || User.HasPermission(WabPermissions.DesignTables);
+}
+
+@if (TempData["StatusMessage"] is string statusMsg)
+{
+    <div class="alert alert-success alert-dismissible fade show" role="alert">
+        <i class="bi bi-check-circle-fill me-2"></i>@statusMsg
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+    </div>
+}
+
+@if (TempData["ErrorMessage"] is string errorMsg)
+{
+    <div class="alert alert-danger alert-dismissible fade show" role="alert">
+        <i class="bi bi-exclamation-octagon-fill me-2"></i>@errorMsg
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+    </div>
+}
+
+@if (!string.IsNullOrWhiteSpace(Model.LoadError))
+{
+    <div class="alert alert-warning alert-dismissible fade show" role="alert">
+        <i class="bi bi-exclamation-triangle-fill me-2"></i>@Model.LoadError
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+    </div>
+}
+
+<!-- Generated Table Selector -->
+<div class="card mb-4">
+    <div class="card-body py-3 d-flex flex-wrap align-items-center justify-content-between gap-3">
+        <div class="d-flex flex-wrap align-items-center gap-2 flex-grow-1">
+            <label for="generatedTableSelect" class="fw-semibold mb-0 text-nowrap">
+                <i class="bi bi-ui-checks-grid me-1"></i>Generated Table:
+            </label>
+            <select id="generatedTableSelect" class="form-select" style="max-width: 420px;" @(Model.GeneratedTables.Count == 0 ? "disabled" : "")>
+                @if (Model.GeneratedTables.Count == 0)
+                {
+                    <option value="">No generated tables available</option>
+                }
+                else
+                {
+                    @foreach (var t in Model.GeneratedTables)
+                    {
+                        <option value="@t.Id" selected="@(Model.ActiveTable?.Id == t.Id)">
+                            @t.SchemaName.@t.TableName — @t.DisplayName
+                        </option>
+                    }
+                }
+            </select>
+            @if (Model.ActiveTable is not null)
+            {
+                <span class="badge text-bg-success">@Model.ActiveTable.Status</span>
+                <span class="badge text-bg-primary">@Model.ActiveTable.EnvironmentCode</span>
+                <span class="small text-muted">@Model.ActiveTable.ApplicationModule</span>
+            }
+        </div>
+        @if (Model.ActiveTable is not null)
+        {
+            <a asp-controller="WabTableDesignerUi" asp-action="Index" asp-route-tableId="@Model.ActiveTable.Id" class="btn btn-outline-secondary btn-sm">
+                <i class="bi bi-sliders me-1"></i> Open in Table Designer
+            </a>
+        }
+    </div>
+</div>
+
+@if (Model.GeneratedTables.Count == 0 || Model.ActiveTable is null)
+{
+    <div class="card">
+        <div class="card-body text-center py-5">
+            <i class="bi bi-ui-checks fs-1 text-muted d-block mb-2"></i>
+            <h4>No Generated Tables Found</h4>
+            <p class="text-muted mb-3">
+                Execute DDL in <strong>Table Designer</strong> to create a physical PostgreSQL table first, then select it here to generate its entry form.
+            </p>
+            <a asp-controller="WabTableDesignerUi" asp-action="Index" class="btn btn-primary">
+                <i class="bi bi-table me-1"></i> Go to Table Designer
+            </a>
+        </div>
+    </div>
+}
+else
+{
+    <!-- Dynamic Generated Form -->
+    <div class="card mb-4">
+        <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+            <div>
+                <h5 class="card-title mb-0">
+                    <i class="bi bi-card-checklist me-2"></i>@Model.ActiveTable.DisplayName
+                    <code class="ms-2 small">@Model.ActiveTable.SchemaName.@Model.ActiveTable.TableName</code>
+                </h5>
+                @if (!string.IsNullOrWhiteSpace(Model.ActiveTable.Description))
+                {
+                    <div class="small text-muted mt-1">@Model.ActiveTable.Description</div>
+                }
+            </div>
+            <span class="badge text-bg-light border">@Model.FormFields.Count field(s)</span>
+        </div>
+
+        <form asp-controller="WabTableFormDesignerUi" asp-action="SaveRecord" asp-route-tableId="@Model.ActiveTable.Id" method="post">
+            @Html.AntiForgeryToken()
+            <div class="card-body">
+                @if (Model.FormFields.Count == 0)
+                {
+                    <div class="alert alert-info mb-0">
+                        No editable form fields are configured for this table. Mark columns with <code>In Form</code> in Table Designer.
+                    </div>
+                }
+                else
+                {
+                    <div class="row g-3">
+                        @foreach (var col in Model.FormFields)
+                        {
+                            var isRequired = !col.IsNullable && string.IsNullOrWhiteSpace(col.DefaultValue);
+                            var upperType = (col.DataTypeName ?? string.Empty).Trim().ToUpperInvariant();
+                            var fieldId = $"fld_{col.ColumnName}";
+
+                            <div class="col-md-6">
+                                <label for="@fieldId" class="form-label">
+                                    @col.DisplayName
+                                    @if (isRequired)
+                                    {
+                                        <span class="text-danger">*</span>
+                                    }
+                                    @if (col.IsForeignKey)
+                                    {
+                                        <span class="badge text-bg-info ms-1" title="@col.FkReference">FK</span>
+                                    }
+                                    <span class="badge text-bg-light border ms-1 fw-normal">@col.DataTypeName</span>
+                                </label>
+
+                                @if (col.IsForeignKey)
+                                {
+                                    Model.ForeignKeyLookups.TryGetValue(col.ColumnName, out var lookupRows);
+                                    <select id="@fieldId" name="@col.ColumnName" class="form-select" @(isRequired ? "required" : "") @(!canSave ? "disabled" : "")>
+                                        <option value="">— Select @col.DisplayName —</option>
+                                        @if (lookupRows is not null)
+                                        {
+                                            @foreach (var row in lookupRows)
+                                            {
+                                                <option value="@row.KeyValue">@row.DisplayLabel</option>
+                                            }
+                                        }
+                                    </select>
+                                }
+                                else if (upperType == "BOOLEAN")
+                                {
+                                    <div class="form-check form-switch mt-1">
+                                        <input type="hidden" name="@col.ColumnName" value="false" />
+                                        <input id="@fieldId" name="@col.ColumnName" type="checkbox" value="true" class="form-check-input" @(!canSave ? "disabled" : "") />
+                                        <label class="form-check-label" for="@fieldId">Yes / Enabled</label>
+                                    </div>
+                                }
+                                else if (upperType == "DATE")
+                                {
+                                    <input id="@fieldId" name="@col.ColumnName" type="date" class="form-control" @(isRequired ? "required" : "") @(!canSave ? "disabled" : "") />
+                                }
+                                else if (upperType == "TIME")
+                                {
+                                    <input id="@fieldId" name="@col.ColumnName" type="time" class="form-control" @(isRequired ? "required" : "") @(!canSave ? "disabled" : "") />
+                                }
+                                else if (upperType is "TIMESTAMP" or "TIMESTAMPTZ")
+                                {
+                                    <input id="@fieldId" name="@col.ColumnName" type="datetime-local" class="form-control" @(isRequired ? "required" : "") @(!canSave ? "disabled" : "") />
+                                }
+                                else if (upperType is "SMALLINT" or "INTEGER" or "BIGINT")
+                                {
+                                    <input id="@fieldId" name="@col.ColumnName" type="number" step="1" class="form-control" placeholder="@(col.DefaultValue ?? "0")" @(isRequired ? "required" : "") @(!canSave ? "disabled" : "") />
+                                }
+                                else if (upperType is "NUMERIC" or "DECIMAL" or "REAL" or "DOUBLE PRECISION")
+                                {
+                                    <input id="@fieldId" name="@col.ColumnName" type="number" step="any" class="form-control" placeholder="@(col.DefaultValue ?? "0.00")" @(isRequired ? "required" : "") @(!canSave ? "disabled" : "") />
+                                }
+                                else if (upperType is "TEXT" or "JSON" or "JSONB" or "XML")
+                                {
+                                    <textarea id="@fieldId" name="@col.ColumnName" rows="2" class="form-control" placeholder="@(col.DefaultValue ?? "")" @(isRequired ? "required" : "") @(!canSave ? "disabled" : "")></textarea>
+                                }
+                                else
+                                {
+                                    <input id="@fieldId" name="@col.ColumnName" type="text" class="form-control"
+                                           maxlength="@(col.Length > 0 ? col.Length : null)"
+                                           placeholder="@(upperType == "UUID" ? "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" : (col.DefaultValue ?? ""))"
+                                           @(isRequired ? "required" : "") @(!canSave ? "disabled" : "") />
+                                }
+
+                                @if (!string.IsNullOrWhiteSpace(col.Description) || !string.IsNullOrWhiteSpace(col.DefaultValue))
+                                {
+                                    <div class="form-text">
+                                        @col.Description
+                                        @if (!string.IsNullOrWhiteSpace(col.DefaultValue))
+                                        {
+                                            <span class="ms-1">(Default: <code>@col.DefaultValue</code>)</span>
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+            @if (Model.FormFields.Count > 0 && canSave)
+            {
+                <div class="card-footer d-flex justify-content-end gap-2">
+                    <button type="reset" class="btn btn-outline-secondary">Reset</button>
+                    <button type="submit" class="btn btn-primary">
+                        <i class="bi bi-save me-1"></i> Save
+                    </button>
+                </div>
+            }
+        </form>
+    </div>
+
+    <!-- Saved Records Grid -->
+    <div class="card">
+        <div class="card-header d-flex align-items-center justify-content-between">
+            <h5 class="card-title mb-0">
+                <i class="bi bi-table me-2"></i>Saved Records (<code>@Model.ActiveTable.SchemaName.@Model.ActiveTable.TableName</code>)
+            </h5>
+            <span class="badge text-bg-secondary">@Model.Records.Rows.Count row(s)</span>
+        </div>
+        <div class="card-body p-0">
+            <div class="table-responsive">
+                <table class="table table-striped table-hover mb-0">
+                    <thead>
+                    <tr>
+                        @if (Model.Records.Columns.Count == 0)
+                        {
+                            <th>No columns configured for display</th>
+                        }
+                        else
+                        {
+                            @foreach (var colName in Model.Records.Columns)
+                            {
+                                <th><code>@colName</code></th>
+                            }
+                        }
+                    </tr>
+                    </thead>
+                    <tbody>
+                    @if (Model.Records.Rows.Count == 0)
+                    {
+                        <tr>
+                            <td colspan="@Math.Max(1, Model.Records.Columns.Count)" class="text-center text-muted py-4">
+                                No records saved yet. Use the form above and click <strong>Save</strong>.
+                            </td>
+                        </tr>
+                    }
+                    else
+                    {
+                        @foreach (var row in Model.Records.Rows)
+                        {
+                            <tr>
+                                @foreach (var colName in Model.Records.Columns)
+                                {
+                                    row.TryGetValue(colName, out var cellVal);
+                                    <td>@(cellVal ?? "—")</td>
+                                }
+                            </tr>
+                        }
+                    }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+}
+
+@section Scripts {
+    <script>
+        document.getElementById('generatedTableSelect')?.addEventListener('change', (e) => {
+            if (e.target.value) {
+                window.location.href = `/Wab/FormDesigner?tableId=${e.target.value}`;
+            }
+        });
+    </script>
+}

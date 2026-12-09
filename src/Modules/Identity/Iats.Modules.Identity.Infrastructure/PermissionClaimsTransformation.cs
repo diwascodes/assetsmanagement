@@ -167,6 +167,20 @@ public sealed class PermissionClaimsTransformation(
                 if (row.CanView) claims.Add("notifications.view");
                 if (row.CanAdd) claims.Add("notifications.send");
                 break;
+
+            case "WAB":
+            case "WAB_STUDIO":
+            case "WAB_META":
+            case "WAB_METADATA":
+                if (row.CanView) claims.Add("wab.read");
+                if (row.CanAdd || row.CanEdit)
+                {
+                    claims.Add("wab.schemas.manage");
+                    claims.Add("wab.tables.design");
+                    claims.Add("wab.ddl.execute");
+                }
+                if (row.CanDelete) claims.Add("wab.settings.manage");
+                break;
         }
     }
 }

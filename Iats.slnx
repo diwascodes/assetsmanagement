@@ -36,6 +36,12 @@
     <Project Path="src/Modules/Configuration/Iats.Modules.Configuration.Domain/Iats.Modules.Configuration.Domain.csproj" />
     <Project Path="src/Modules/Configuration/Iats.Modules.Configuration.Infrastructure/Iats.Modules.Configuration.Infrastructure.csproj" />
   </Folder>
+  <Folder Name="/src/Modules/Wab/">
+    <Project Path="src/Modules/Wab/Iats.Modules.Wab.Api/Iats.Modules.Wab.Api.csproj" />
+    <Project Path="src/Modules/Wab/Iats.Modules.Wab.Application/Iats.Modules.Wab.Application.csproj" />
+    <Project Path="src/Modules/Wab/Iats.Modules.Wab.Domain/Iats.Modules.Wab.Domain.csproj" />
+    <Project Path="src/Modules/Wab/Iats.Modules.Wab.Infrastructure/Iats.Modules.Wab.Infrastructure.csproj" />
+  </Folder>
   <Folder Name="/tests/" />
   <Folder Name="/tests/IntegrationTests/">
     <Project Path="tests/IntegrationTests/Iats.IntegrationTests/Iats.IntegrationTests.csproj" />
@@ -44,5 +50,6 @@
     <Project Path="tests/UnitTests/Iats.Modules.Assets.UnitTests/Iats.Modules.Assets.UnitTests.csproj" />
     <Project Path="tests/UnitTests/Iats.Modules.Configuration.UnitTests/Iats.Modules.Configuration.UnitTests.csproj" />
     <Project Path="tests/UnitTests/Iats.Modules.Identity.UnitTests/Iats.Modules.Identity.UnitTests.csproj" />
+    <Project Path="tests/UnitTests/Iats.Modules.Wab.UnitTests/Iats.Modules.Wab.UnitTests.csproj" />
   </Folder>
 </Solution>

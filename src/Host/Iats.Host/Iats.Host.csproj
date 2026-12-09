@@ -13,6 +13,8 @@
     <ProjectReference Include="..\..\Modules\Notifications\Iats.Modules.Notifications.Api\Iats.Modules.Notifications.Api.csproj" />
     <ProjectReference Include="..\..\Modules\Configuration\Iats.Modules.Configuration.Infrastructure\Iats.Modules.Configuration.Infrastructure.csproj" />
     <ProjectReference Include="..\..\Modules\Configuration\Iats.Modules.Configuration.Api\Iats.Modules.Configuration.Api.csproj" />
+    <ProjectReference Include="..\..\Modules\Wab\Iats.Modules.Wab.Infrastructure\Iats.Modules.Wab.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\Modules\Wab\Iats.Modules.Wab.Api\Iats.Modules.Wab.Api.csproj" />
   </ItemGroup>
 
   <ItemGroup>

@@ -1,0 +1,1850 @@
+@using System.Text.Json
+@using Iats.Infrastructure.Common.Authorization
+@using Iats.Modules.Wab.Api.Models
+@using Iats.Modules.Wab.Application
+@model WabTableDesignerIndexViewModel
+@{
+    ViewData["Title"] = "WAB Table Designer";
+    ViewData["Breadcrumb"] = "WAB Metadata";
+    ViewData["BreadcrumbController"] = "WabMetadataUi";
+
+    var canDesign = User.IsInRole("Admin") || User.HasPermission(WabPermissions.DesignTables);
+    var canExecute = User.IsInRole("Admin") || User.HasPermission(WabPermissions.ExecuteDdl);
+    var canManualSql = User.IsInRole("Admin") || User.HasPermission(WabPermissions.ManualEditSql);
+    var canManageSchemas = User.IsInRole("Admin") || User.HasPermission(WabPermissions.ManageSchemas);
+
+    var jsonOpts = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+    var initialDataJson = JsonSerializer.Serialize(new
+    {
+        tables = Model.Tables,
+        activeTable = Model.ActiveTable,
+        schemas = Model.Schemas,
+        dataTypes = Model.DataTypes,
+        referenceTables = Model.ReferenceTables,
+        activeTab = Model.ActiveTab,
+        canDesign,
+        canExecute,
+        canManualSql
+    }, jsonOpts);
+}
+
+@section Styles {
+    <style>
+        .wab-sql-panel {
+            background: #0f172a;
+            color: #e2e8f0;
+            border-radius: 0.5rem;
+            border: 1px solid #1e293b;
+            overflow: hidden;
+        }
+        .wab-sql-header {
+            background: #1e293b;
+            padding: 0.65rem 1rem;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.5rem;
+        }
+        .wab-sql-code {
+            margin: 0;
+            padding: 1rem;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            font-size: 0.8rem;
+            line-height: 1.55;
+            white-space: pre;
+            overflow-x: auto;
+            max-height: 440px;
+            color: #e2e8f0;
+        }
+        .wab-sql-editor {
+            width: 100%;
+            min-height: 300px;
+            background: #0b1220;
+            color: #e2e8f0;
+            border: 0;
+            padding: 1rem;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            font-size: 0.8rem;
+            line-height: 1.55;
+            outline: none;
+            resize: vertical;
+        }
+        .wab-col-inactive {
+            opacity: 0.52;
+        }
+        .wab-tables-scroll {
+            max-height: 270px;
+            overflow-y: auto;
+        }
+        .wab-table-row {
+            cursor: pointer;
+        }
+    </style>
+}
+
+@Html.AntiForgeryToken()
+
+@if (TempData["StatusMessage"] is string statusMsg)
+{
+    <div class="alert alert-success alert-dismissible fade show" role="alert">
+        <i class="bi bi-check-circle-fill me-2"></i>@statusMsg
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+    </div>
+}
+
+<div id="designerToastArea"></div>
+
+@if (Model.Schemas.Count == 0)
+{
+    <div class="alert alert-warning d-flex flex-wrap align-items-center justify-content-between gap-2" role="alert">
+        <div>
+            <i class="bi bi-exclamation-triangle-fill me-2"></i>
+            <strong>No application schemas exist yet.</strong> Create or register a schema before designing tables.
+        </div>
+        <div class="d-flex align-items-center gap-2 ms-auto">
+            @if (canManageSchemas)
+            {
+                <button type="button" id="btnCreateSchemaFromBanner" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#quickCreateSchemaModal">
+                    <i class="bi bi-folder-plus me-1"></i> Create Schema Here
+                </button>
+            }
+            <a asp-controller="WabMetadataUi" asp-action="Index" class="btn btn-outline-primary btn-sm">
+                <i class="bi bi-gear me-1"></i> Go to Metadata Schema
+            </a>
+        </div>
+    </div>
+}
+
+@if (Model.ActiveTable is null)
+{
+    <div class="card">
+        <div class="card-body text-center py-5">
+            <i class="bi bi-table fs-1 text-muted d-block mb-2"></i>
+            <h4>No Tables in WAB Table Designer</h4>
+            <p class="text-muted mb-3">Create your first draft table definition to design columns, foreign key relationships, live PostgreSQL DDL, and WAB UI previews.</p>
+            @if (canDesign && Model.Schemas.Count > 0)
+            {
+                <button type="button" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#newTableModal">
+                    <i class="bi bi-plus-lg me-1"></i> Create First Table
+                </button>
+            }
+        </div>
+    </div>
+}
+else
+{
+    <!-- Page Header Actions -->
+    <div class="d-flex flex-wrap align-items-start justify-content-between gap-2 mb-3">
+        <div>
+            <h4 id="headerTableName" class="mb-0 font-monospace">@Model.ActiveTable.SchemaName.@Model.ActiveTable.TableName</h4>
+            <div id="headerTableSubtitle" class="small text-muted">
+                @Model.ActiveTable.DisplayName &bull; @(string.IsNullOrWhiteSpace(Model.ActiveTable.Description) ? "No description" : Model.ActiveTable.Description)
+            </div>
+        </div>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            @if (canDesign)
+            {
+                <button type="button" id="btnSaveDraft" class="btn btn-outline-primary btn-sm">
+                    <i class="bi bi-save me-1"></i> Save Draft
+                </button>
+            }
+         @*    <button type="button" id="btnValidate" class="btn btn-outline-secondary btn-sm">
+                <i class="bi bi-check2-circle me-1"></i> Validate
+            </button>
+            <a asp-controller="WabTableDesignerUi" asp-action="ExportSql" asp-route-tableId="@Model.ActiveTable.Id" class="btn btn-outline-secondary btn-sm">
+                <i class="bi bi-download me-1"></i> Export .sql
+            </a> *@
+            @if (canExecute)
+            {
+                <button type="button" id="btnOpenExecuteDdl" class="btn btn-success btn-sm">
+                    <i class="bi bi-play-fill me-1"></i> Execute Command
+                </button>
+            }
+        </div>
+    </div>
+
+    <!-- Designer Tabs -->
+    <ul class="nav nav-tabs mb-3" id="designerTabs" role="tablist">
+        <li class="nav-item" role="presentation">
+            <button class="nav-link" data-tab="columns" type="button">
+                General &amp; Columns <span id="tabCountColumns" class="badge text-bg-primary ms-1">@Model.ActiveTable.Columns.Count</span>
+            </button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button class="nav-link" data-tab="relationships" type="button">
+                Relationships &amp; Constraints <span id="tabCountRels" class="badge text-bg-info ms-1">0</span>
+            </button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button class="nav-link" data-tab="sql" type="button">SQL Preview &amp; Execution</button>
+        </li>
+    </ul>
+
+    <div id="designerWorkspace"></div>
+}
+
+<!-- Modal: New Draft Table -->
+@if (canDesign && Model.Schemas.Count > 0)
+{
+    <div class="modal fade" id="newTableModal" tabindex="-1" aria-labelledby="newTableModalLabel" aria-hidden="true">
+        <div class="modal-dialog modal-lg">
+            <div class="modal-content">
+                <form id="newTableForm">
+                    <div class="modal-header">
+                        <h5 class="modal-title" id="newTableModalLabel">
+                            <i class="bi bi-table me-2"></i>Create New Table Definition
+                        </h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    </div>
+                    <div class="modal-body">
+                        <div id="newTableError" class="alert alert-danger d-none" role="alert"></div>
+                        <div class="row g-3">
+                            <div class="col-md-6">
+                                <label for="newTblName" class="form-label">Physical Table Name <span class="text-danger">*</span></label>
+                                <input id="newTblName" name="tableName" class="form-control font-monospace" placeholder="sales_orders" maxlength="63" pattern="^[a-z][a-z0-9_]{0,62}$" required />
+                                <div class="form-text">Lowercase letters, digits, underscores.</div>
+                            </div>
+                            <div class="col-md-6">
+                                <label for="newTblDisplayName" class="form-label">Display Name <span class="text-danger">*</span></label>
+                                <input id="newTblDisplayName" name="displayName" class="form-control" placeholder="Sales Orders" maxlength="150" required />
+                            </div>
+                            <div class="col-12">
+                                <div class="d-flex align-items-center justify-content-between">
+                                    <label for="newTblSchema" class="form-label mb-1">Schema <span class="text-danger">*</span></label>
+                                    @if (canManageSchemas)
+                                    {
+                                        <button type="button" id="btnOpenQuickSchemaFromTable" class="btn btn-link btn-sm p-0 text-decoration-none">
+                                            <i class="bi bi-plus-circle me-1"></i>New Schema
+                                        </button>
+                                    }
+                                </div>
+                                <select id="newTblSchema" name="schemaId" class="form-select" required>
+                                    @foreach (var s in Model.Schemas)
+                                    {
+                                        <option value="@s.Id" selected="@(Model.FilterSchemaId == s.Id || Model.ActiveTable?.SchemaId == s.Id)">@s.SchemaName (@s.DisplayName)</option>
+                                    }
+                                </select>
+                            </div>
+                            <div class="col-12">
+                                <label for="newTblDesc" class="form-label">Business Description</label>
+                                <textarea id="newTblDesc" name="description" class="form-control" rows="3" maxlength="1000" placeholder="Describe the business purpose of this table..."></textarea>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                        <button type="submit" id="btnCreateTableSubmit" class="btn btn-primary">
+                            <i class="bi bi-check-lg me-1"></i> Create Draft Table
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+}
+
+<!-- Modal: Column Properties & Foreign Key Relationship -->
+<div class="modal fade" id="colPropsModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <form id="colPropsForm">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="colPropsModalTitle">Column Properties</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <input type="hidden" id="cpColIndex" />
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label for="cpDisplayName" class="form-label">Display Name</label>
+                            <input id="cpDisplayName" class="form-control" maxlength="150" required />
+                        </div>
+                        <div class="col-md-6">
+                            <label for="cpDefaultVal" class="form-label">Default Value</label>
+                            <input id="cpDefaultVal" class="form-control font-monospace" placeholder="e.g. CURRENT_TIMESTAMP or 'pending'" maxlength="500" />
+                        </div>
+                        <div class="col-md-6">
+                            <label for="cpIdentityMode" class="form-label">Identity Configuration</label>
+                            <select id="cpIdentityMode" class="form-select">
+                                <option value="NONE">None</option>
+                                <option value="ALWAYS">GENERATED ALWAYS AS IDENTITY</option>
+                                <option value="BY DEFAULT">GENERATED BY DEFAULT AS IDENTITY</option>
+                            </select>
+                            <div id="cpIdentityHint" class="form-text">Only SMALLINT, INTEGER, and BIGINT support IDENTITY.</div>
+                        </div>
+                        <div class="col-md-6 d-flex align-items-center pt-4">
+                            <div class="form-check">
+                                <input id="cpUnique" class="form-check-input" type="checkbox" />
+                                <label class="form-check-label" for="cpUnique">Enforce UNIQUE constraint</label>
+                            </div>
+                        </div>
+
+                        <div class="col-12">
+                            <hr class="my-1" />
+                            <h6 class="mb-2"><i class="bi bi-link-45deg me-1"></i>Foreign Key Relationship (Renders Lookup Dropdown in WAB Form)</h6>
+                        </div>
+
+                        <div class="col-md-6">
+                            <label for="cpFkTable" class="form-label">Target Reference Table</label>
+                            <select id="cpFkTable" class="form-select">
+                                <option value="">— None (No Foreign Key) —</option>
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="cpFkColumn" class="form-label">Target PK / Unique Column</label>
+                            <select id="cpFkColumn" class="form-select" disabled>
+                                <option value="">— Select target table first —</option>
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="cpOnDelete" class="form-label">ON DELETE</label>
+                            <select id="cpOnDelete" class="form-select">
+                                <option value="RESTRICT">RESTRICT</option>
+                                <option value="CASCADE">CASCADE</option>
+                                <option value="SET NULL">SET NULL</option>
+                                <option value="NO ACTION">NO ACTION</option>
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="cpOnUpdate" class="form-label">ON UPDATE</label>
+                            <select id="cpOnUpdate" class="form-select">
+                                <option value="CASCADE">CASCADE</option>
+                                <option value="RESTRICT">RESTRICT</option>
+                                <option value="SET NULL">SET NULL</option>
+                                <option value="NO ACTION">NO ACTION</option>
+                            </select>
+                        </div>
+                        <div class="col-12">
+                            <label for="cpFkRef" class="form-label">Foreign Key Reference Expression</label>
+                            <input id="cpFkRef" class="form-control font-monospace" placeholder="e.g. app_sales.customers(customer_id) ON DELETE RESTRICT ON UPDATE CASCADE" maxlength="200" />
+                        </div>
+                        <div class="col-12 d-none" id="cpFkPreviewContainer">
+                            <div class="small fw-semibold text-muted mb-1">Sample Lookup Data from Target Table</div>
+                            <div id="cpFkPreviewBox" class="border rounded bg-light p-2 small font-monospace" style="max-height: 120px; overflow-y: auto;"></div>
+                        </div>
+                        <div class="col-12">
+                            <label for="cpDescription" class="form-label">Description (Tooltip in WAB UI)</label>
+                            <textarea id="cpDescription" class="form-control" rows="2" maxlength="1000"></textarea>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary">Apply Changes</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Modal: Add FK Relationship -->
+<div class="modal fade" id="addFkModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <form id="addFkForm">
+                <div class="modal-header">
+                    <h5 class="modal-title"><i class="bi bi-diagram-2 me-2"></i>Add Foreign Key Relationship</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <div id="addFkError" class="alert alert-danger d-none"></div>
+                    <div class="mb-3">
+                        <label for="fkSourceCol" class="form-label">Source Column (This Table) <span class="text-danger">*</span></label>
+                        <select id="fkSourceCol" class="form-select" required></select>
+                    </div>
+                    <div class="mb-3">
+                        <label for="fkTargetTable" class="form-label">Target Table <span class="text-danger">*</span></label>
+                        <select id="fkTargetTable" class="form-select" required></select>
+                    </div>
+                    <div class="mb-3">
+                        <label for="fkTargetCol" class="form-label">Target PK / Unique Column <span class="text-danger">*</span></label>
+                        <select id="fkTargetCol" class="form-select" required></select>
+                    </div>
+                    <div class="row g-2">
+                        <div class="col-6">
+                            <label for="fkOnDelete" class="form-label">ON DELETE</label>
+                            <select id="fkOnDelete" class="form-select">
+                                <option value="RESTRICT">RESTRICT</option>
+                                <option value="CASCADE">CASCADE</option>
+                                <option value="SET NULL">SET NULL</option>
+                                <option value="NO ACTION">NO ACTION</option>
+                            </select>
+                        </div>
+                        <div class="col-6">
+                            <label for="fkOnUpdate" class="form-label">ON UPDATE</label>
+                            <select id="fkOnUpdate" class="form-select">
+                                <option value="CASCADE">CASCADE</option>
+                                <option value="RESTRICT">RESTRICT</option>
+                                <option value="SET NULL">SET NULL</option>
+                                <option value="NO ACTION">NO ACTION</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="form-check mt-3">
+                        <input id="fkShowInForm" class="form-check-input" type="checkbox" checked />
+                        <label class="form-check-label" for="fkShowInForm">Include lookup dropdown in WAB Form (<code>In Form</code>)</label>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary">Link Relationship</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Modal: Auto-Generated WAB UI Preview (Grid + Form) -->
+<div class="modal fade" id="uiPreviewModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-xl">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="uiPreviewModalTitle">Auto-Generated WAB End-User UI Preview</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body" id="uiPreviewModalBody"></div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-primary" data-bs-dismiss="modal">Close Preview</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Modal: Quick Create / Register Schema -->
+@if (canManageSchemas)
+{
+    <div class="modal fade" id="quickCreateSchemaModal" tabindex="-1" aria-labelledby="quickCreateSchemaModalLabel" aria-hidden="true">
+        <div class="modal-dialog modal-lg">
+            <div class="modal-content">
+                <form id="quickCreateSchemaForm">
+                    <div class="modal-header">
+                        <h5 class="modal-title" id="quickCreateSchemaModalLabel">
+                            <i class="bi bi-folder-plus me-2"></i>Create / Register PostgreSQL Schema
+                        </h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    </div>
+                    <div class="modal-body">
+                        <div id="quickSchemaError" class="alert alert-danger d-none" role="alert"></div>
+                        <div class="row g-3">
+                            <div class="col-md-6">
+                                <label for="qsConnId" class="form-label">Database Connection</label>
+                                <select id="qsConnId" name="ConnectionId" class="form-select">
+                                    @if (Model.Connections.Count == 0)
+                                    {
+                                        <option value="">Default DEV Connection (auto-configured)</option>
+                                    }
+                                    else
+                                    {
+                                        @foreach (var c in Model.Connections)
+                                        {
+                                            <option value="@c.Id">@c.ConnectionName (@c.EnvironmentCode &mdash; @c.Host:@c.Port/@c.DatabaseName)</option>
+                                        }
+                                    }
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label for="qsSchemaName" class="form-label">Physical Schema Name <span class="text-danger">*</span></label>
+                                <input id="qsSchemaName" name="SchemaName" class="form-control font-monospace" placeholder="app_sales" maxlength="63" pattern="^[a-z][a-z0-9_]{0,62}$" required />
+                                <div class="form-text">Lowercase letters, digits, underscores (not <code>pg_*</code> or <code>wab_meta</code>).</div>
+                            </div>
+                            <div class="col-md-6">
+                                <label for="qsDisplayName" class="form-label">Display Name <span class="text-danger">*</span></label>
+                                <input id="qsDisplayName" name="DisplayName" class="form-control" placeholder="Sales &amp; Orders" maxlength="150" required />
+                            </div>
+                            <div class="col-md-6">
+                                <label for="qsAppModule" class="form-label">Application Module <span class="text-danger">*</span></label>
+                                <input id="qsAppModule" name="ApplicationModule" class="form-control" placeholder="Sales Application" maxlength="120" required />
+                            </div>
+                            <div class="col-12">
+                                <label for="qsDesc" class="form-label">Description</label>
+                                <textarea id="qsDesc" name="Description" class="form-control" rows="2" maxlength="1000" placeholder="Optional description..."></textarea>
+                            </div>
+                            <div class="col-12">
+                                <div class="form-check">
+                                    <input id="qsCreatePhysical" name="CreatePhysicalSchema" class="form-check-input" type="checkbox" checked />
+                                    <label class="form-check-label" for="qsCreatePhysical">
+                                        Create physical schema in PostgreSQL (<code>CREATE SCHEMA IF NOT EXISTS</code>)
+                                    </label>
+                                    <div class="form-text">Safe for both new schemas and registering an existing PostgreSQL schema. Uncheck to register metadata only.</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" id="btnCancelQuickSchema" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                        <button type="submit" id="btnQuickSchemaSubmit" class="btn btn-primary">
+                            <i class="bi bi-check-lg me-1"></i> Create Schema
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+}
+
+<!-- Modal: Execute DDL Confirmation -->
+<div class="modal fade" id="executeDdlModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title"><i class="bi bi-database-check me-2"></i>Confirm Safe DDL Execution via Npgsql</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div id="execDdlError" class="alert alert-danger d-none"></div>
+                <div id="execDdlMeta" class="alert alert-info mb-3"></div>
+                <div class="wab-sql-panel">
+                    <div class="wab-sql-header">
+                        <span class="small fw-bold text-uppercase">DDL Script to Execute</span>
+                    </div>
+                    <pre id="execDdlSqlPreview" class="wab-sql-code"></pre>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" id="btnConfirmExecuteDdl" class="btn btn-success">
+                    <i class="bi bi-play-fill me-1"></i> Confirm &amp; Execute DDL
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script>
+        (() => {
+            const BOOT = @Html.Raw(initialDataJson);
+            const antiForgeryToken = document.querySelector('input[name="__RequestVerificationToken"]')?.value || '';
+            const namingRegex = /^[a-z][a-z0-9_]{0,62}$/;
+
+            const state = {
+                tables: BOOT.tables || [],
+                table: BOOT.activeTable ? JSON.parse(JSON.stringify(BOOT.activeTable)) : null,
+                schemas: BOOT.schemas || [],
+                dataTypes: BOOT.dataTypes || [],
+                referenceTables: BOOT.referenceTables || [],
+                activeTab: BOOT.activeTab === 'relationships' || BOOT.activeTab === 'sql' ? BOOT.activeTab : 'columns',
+                tableSearch: '',
+                canDesign: !!BOOT.canDesign,
+                canExecute: !!BOOT.canExecute,
+                canManualSql: !!BOOT.canManualSql,
+                manualSqlMode: false,
+                manualSqlDraft: null,
+                dirty: false
+            };
+
+            const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (s) => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            }[s]));
+
+            const quoteIdent = (ident) => {
+                if (!ident) return '""';
+                return /^[a-z_][a-z0-9_]*$/.test(ident) ? ident : `"${ident.replace(/"/g, '""')}"`;
+            };
+
+            const formatType = (col) => {
+                const t = (col.dataTypeName || 'VARCHAR').toUpperCase();
+                if ((t === 'VARCHAR' || t === 'CHAR') && col.length) return `${t}(${col.length})`;
+                if ((t === 'NUMERIC' || t === 'DECIMAL') && col.precision) {
+                    return col.scale !== null && col.scale !== undefined && col.scale !== ''
+                        ? `${t}(${col.precision}, ${col.scale})`
+                        : `${t}(${col.precision})`;
+                }
+                return t;
+            };
+
+            const getTypeMeta = (name) => state.dataTypes.find(d => d.typeName === name) || {};
+
+            const showToast = (msg, kind = 'success') => {
+                const area = document.getElementById('designerToastArea');
+                if (!area) return;
+                const cls = kind === 'error' ? 'alert-danger' : kind === 'warn' ? 'alert-warning' : 'alert-success';
+                area.innerHTML = `
+                    <div class="alert ${cls} alert-dismissible fade show" role="alert">
+                        ${esc(msg)}
+                        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+                    </div>`;
+            };
+
+            const validateTable = (t) => {
+                const errors = [];
+                const warnings = [];
+                if (!t.tableName || !namingRegex.test(t.tableName.trim())) {
+                    errors.push(`Invalid table name "${t.tableName || ''}". Must match PostgreSQL rule (${namingRegex}).`);
+                }
+                if (!t.schemaId) errors.push('BR-001: Table must belong to a valid schema.');
+                if (!t.applicationModule || !t.applicationModule.trim()) errors.push('BR-001: Application module is required.');
+
+                const activeCols = t.columns.filter(c => c.isActive !== false);
+                if (activeCols.length === 0) errors.push('BR-002: Every table must have at least one active column.');
+
+                const seen = new Set();
+                let hasPk = false;
+                t.columns.forEach((col, i) => {
+                    const cn = (col.columnName || '').trim();
+                    if (!cn || !namingRegex.test(cn)) {
+                        errors.push(`Column #${i + 1} ("${cn}") violates PostgreSQL naming rules.`);
+                    }
+                    if (cn && seen.has(cn.toLowerCase())) {
+                        errors.push(`BR-004: Duplicate column name "${cn}".`);
+                    }
+                    if (cn) seen.add(cn.toLowerCase());
+
+                    if (col.isPrimaryKey && col.isActive !== false) {
+                        hasPk = true;
+                        if (col.isNullable) errors.push(`Primary key column "${cn}" cannot be nullable.`);
+                    }
+
+                    const meta = getTypeMeta(col.dataTypeName);
+                    if (col.identityMode && col.identityMode !== 'NONE' && !meta.supportsIdentity) {
+                        errors.push(`Column "${cn}": IDENTITY is only supported for SMALLINT, INTEGER, or BIGINT.`);
+                    }
+                    if (col.isForeignKey && (!col.fkReference || !col.fkReference.trim())) {
+                        errors.push(`Foreign key column "${cn}" requires a target reference.`);
+                    }
+                });
+
+                if (!hasPk) errors.push('BR-003: Table is missing a Primary Key.');
+                if (!t.description || t.description.trim().length < 5) {
+                    warnings.push('FR-TBL-004: Consider adding a clear business description for this table.');
+                }
+
+                return { isValid: errors.length === 0, errors, warnings };
+            };
+
+            const generateDdl = (t) => {
+                const schemaObj = state.schemas.find(s => s.id === t.schemaId);
+                const schemaName = schemaObj ? schemaObj.schemaName : t.schemaName;
+                const schemaQ = quoteIdent(schemaName);
+                const tableQ = quoteIdent(t.tableName || 'untitled_table');
+                const activeCols = t.columns.filter(c => c.isActive !== false);
+
+                const lines = [];
+                lines.push(`-- Auto-generated PostgreSQL DDL by WAB Studio (${t.version || 'v1.0'})`);
+                lines.push(`-- Target: ${t.connectionName} | Schema: ${schemaName} | Status: ${t.status}`);
+                lines.push(`CREATE TABLE ${schemaQ}.${tableQ} (`);
+
+                const colDefs = activeCols.map(col => {
+                    let def = `    ${quoteIdent(col.columnName)} ${formatType(col)}`;
+                    const identity = (col.identityMode || 'NONE').toUpperCase();
+                    if (identity === 'ALWAYS' || identity === 'BY DEFAULT') {
+                        def += ` GENERATED ${identity} AS IDENTITY`;
+                    }
+                    if (!col.isNullable) def += ' NOT NULL';
+                    if (col.isUnique && !col.isPrimaryKey) def += ' UNIQUE';
+                    if (col.defaultValue && identity === 'NONE') def += ` DEFAULT ${col.defaultValue}`;
+                    if (col.isForeignKey && col.fkReference) def += ` REFERENCES ${col.fkReference}`;
+                    return def;
+                });
+
+                const pkCols = activeCols.filter(c => c.isPrimaryKey).map(c => quoteIdent(c.columnName));
+                if (pkCols.length > 0) {
+                    colDefs.push(`    CONSTRAINT ${quoteIdent('pk_' + (t.tableName || 'table'))} PRIMARY KEY (${pkCols.join(', ')})`);
+                }
+
+                lines.push(colDefs.join(',\n'));
+                lines.push(');');
+
+                if (t.description && t.description.trim()) {
+                    lines.push('');
+                    lines.push(`COMMENT ON TABLE ${schemaQ}.${tableQ} IS '${t.description.trim().replace(/'/g, "''")}';`);
+                }
+
+                return lines.join('\n');
+            };
+
+            const getConstraintsSummary = (t) => {
+                const list = [];
+                const pkCols = t.columns.filter(c => c.isPrimaryKey && c.isActive !== false).map(c => c.columnName);
+                if (pkCols.length > 0) {
+                    list.push({ name: `pk_${t.tableName}`, type: 'PRIMARY KEY', cols: pkCols.join(', '), details: 'Primary Identifier', colIndex: null });
+                }
+                t.columns.forEach((c, idx) => {
+                    if (c.isActive === false) return;
+                    if (c.isForeignKey && c.fkReference) {
+                        list.push({ name: `fk_${t.tableName}_${c.columnName}`, type: 'FOREIGN KEY', cols: c.columnName, details: `REFERENCES ${c.fkReference}`, colIndex: idx });
+                    }
+                    if (c.isUnique && !c.isPrimaryKey) {
+                        list.push({ name: `uq_${t.tableName}_${c.columnName}`, type: 'UNIQUE', cols: c.columnName, details: 'Unique column constraint', colIndex: idx });
+                    }
+                });
+                return list;
+            };
+
+            const updateHeaderSummary = (t) => {
+                const schemaObj = state.schemas.find(s => s.id === t.schemaId);
+                const schemaName = schemaObj ? schemaObj.schemaName : t.schemaName;
+                document.getElementById('headerTableName').textContent = `${schemaName}.${t.tableName}`;
+                document.getElementById('headerTableSubtitle').textContent =
+                    `${t.displayName} \u2022 ${t.description || 'No description'}${state.dirty ? ' (unsaved changes)' : ''}`;
+            };
+
+            const renderValidationSummaryHtml = (t, validation) => {
+                if (validation.isValid) {
+                    return `
+                        <div class="alert alert-success mb-0">
+                            <strong>VALIDATION PASSED</strong>
+                            <div class="small">0 errors, ${validation.warnings.length} warning(s) &bull; Compatible with ${esc(t.connectionName)}</div>
+                            ${validation.warnings.map(w => `<div class="small text-warning-emphasis mt-1">&bull; ${esc(w)}</div>`).join('')}
+                        </div>`;
+                }
+                return `
+                    <div class="alert alert-danger mb-0">
+                        <strong>VALIDATION FAILED (${validation.errors.length} error${validation.errors.length === 1 ? '' : 's'})</strong>
+                        ${validation.errors.map(e => `<div class="small mt-1">&bull; ${esc(e)}</div>`).join('')}
+                    </div>`;
+            };
+
+            const syncTableSummaryRow = (t) => {
+                const schemaObj = state.schemas.find(s => s.id === t.schemaId);
+                const schemaName = schemaObj ? schemaObj.schemaName : t.schemaName;
+                const entry = state.tables.find(item => item.id === t.id);
+                if (entry) {
+                    entry.schemaId = t.schemaId;
+                    entry.schemaName = schemaName;
+                    entry.tableName = t.tableName;
+                    entry.displayName = t.displayName;
+                    entry.applicationModule = t.applicationModule;
+                    entry.tableType = t.tableType;
+                    entry.status = t.status;
+                    entry.columnCount = t.columns.length;
+                }
+                const row = document.querySelector(`#tablesListBody tr[data-table-id="${t.id}"]`);
+                if (row) {
+                    row.querySelector('.tbl-row-name').textContent = t.tableName;
+                    row.querySelector('.tbl-row-display').textContent = t.displayName;
+                    row.querySelector('.tbl-row-schema').textContent = schemaName;
+                    const badge = row.querySelector('.tbl-row-status');
+                    if (badge) {
+                        badge.textContent = t.status;
+                        badge.className = `badge tbl-row-status ${t.status === 'Created' ? 'text-bg-success' : 'text-bg-warning'}`;
+                    }
+                    row.querySelector('.tbl-row-cols').textContent = t.columns.length;
+                }
+            };
+
+            const refreshSideSqlAndValidation = () => {
+                if (!state.table) return;
+                const t = state.table;
+                updateHeaderSummary(t);
+                syncTableSummaryRow(t);
+                const validation = validateTable(t);
+                const ddl = state.manualSqlMode && state.manualSqlDraft !== null ? state.manualSqlDraft : generateDdl(t);
+                const sqlEl = document.getElementById('sideSqlPreviewCode');
+                if (sqlEl) sqlEl.textContent = ddl;
+                const valEl = document.getElementById('sideValidationBox');
+                if (valEl) valEl.innerHTML = renderValidationSummaryHtml(t, validation);
+            };
+
+            const renderWorkspace = () => {
+                if (!state.table) return;
+                const t = state.table;
+                if (state.activeTab === 'general') state.activeTab = 'columns';
+                const validation = validateTable(t);
+                const ddl = state.manualSqlMode && state.manualSqlDraft !== null ? state.manualSqlDraft : generateDdl(t);
+                const constraints = getConstraintsSummary(t);
+
+                document.getElementById('tabCountColumns').textContent = t.columns.length;
+                document.getElementById('tabCountRels').textContent = constraints.length;
+
+                document.querySelectorAll('#designerTabs [data-tab]').forEach(btn => {
+                    btn.classList.toggle('active', btn.dataset.tab === state.activeTab);
+                });
+
+                updateHeaderSummary(t);
+
+                const ws = document.getElementById('designerWorkspace');
+                if (state.activeTab === 'columns') {
+                    ws.innerHTML = renderGeneralAndColumnsTab(t, validation, ddl);
+                    bindGeneralAndColumnsEvents();
+                } else if (state.activeTab === 'relationships') {
+                    ws.innerHTML = renderRelationshipsTab(t, constraints);
+                    bindRelationshipEvents();
+                } else {
+                    ws.innerHTML = renderSqlTab(t, validation, ddl);
+                    bindSqlTabEvents();
+                }
+            };
+
+            const renderTablesRowsHtml = (t) => {
+                const q = (state.tableSearch || '').trim().toLowerCase();
+                const filtered = state.tables.filter(item => {
+                    if (!q) return true;
+                    return (item.tableName || '').toLowerCase().includes(q)
+                        || (item.displayName || '').toLowerCase().includes(q)
+                        || (item.schemaName || '').toLowerCase().includes(q);
+                });
+                if (filtered.length === 0) {
+                    return '<tr><td colspan="5" class="text-center text-muted py-3">No matching tables found.</td></tr>';
+                }
+                const activeSchemaObj = state.schemas.find(s => s.id === t.schemaId);
+                const activeSchemaName = activeSchemaObj ? activeSchemaObj.schemaName : t.schemaName;
+                return filtered.map(item => {
+                    const isSelected = item.id === t.id;
+                    const tblName = isSelected ? t.tableName : item.tableName;
+                    const dispName = isSelected ? t.displayName : item.displayName;
+                    const schName = isSelected ? activeSchemaName : item.schemaName;
+                    const status = isSelected ? t.status : item.status;
+                    const colCount = isSelected ? t.columns.length : item.columnCount;
+                    return `
+                        <tr class="wab-table-row ${isSelected ? 'table-primary' : ''}" data-table-id="${item.id}">
+                            <td class="font-monospace fw-semibold text-nowrap">
+                                <i class="bi ${isSelected ? 'bi-check-circle-fill text-primary' : 'bi-table text-muted'} me-1"></i><span class="tbl-row-name">${esc(tblName)}</span>
+                            </td>
+                            <td class="tbl-row-display">${esc(dispName)}</td>
+                            <td><code class="tbl-row-schema">${esc(schName)}</code></td>
+                            <td><span class="badge tbl-row-status ${status === 'Created' ? 'text-bg-success' : 'text-bg-warning'}">${esc(status)}</span></td>
+                            <td class="text-center"><span class="badge text-bg-light border tbl-row-cols">${colCount}</span></td>
+                        </tr>`;
+                }).join('');
+            };
+
+            const renderGeneralAndColumnsTab = (t, validation, ddl) => {
+                const isDraft = t.status === 'Draft';
+                const canEdit = state.canDesign;
+                const canCreateTable = canEdit && state.schemas.length > 0;
+                return `
+                    <div class="row g-3 mb-3 align-items-stretch">
+                        <div class="col-lg-5">
+                            <div class="card h-100">
+                                <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+                                    <h5 class="card-title mb-0">Tables (${state.tables.length})</h5>
+                                    <div class="d-flex align-items-center gap-2 ms-auto">
+                                        <input type="search" id="tblSearchFilter" class="form-control form-control-sm" style="width: 145px;" placeholder="Filter tables..." value="${esc(state.tableSearch)}" />
+                                        ${canCreateTable ? `<button type="button" class="btn btn-primary btn-sm text-nowrap" data-bs-toggle="modal" data-bs-target="#newTableModal"><i class="bi bi-plus-lg me-1"></i>New Table</button>` : ''}
+                                    </div>
+                                </div>
+                                <div class="card-body p-0">
+                                    <div class="table-responsive wab-tables-scroll">
+                                        <table class="table table-sm table-hover align-middle mb-0">
+                                            <thead class="table-light sticky-top">
+                                                <tr>
+                                                    <th>Table Name</th>
+                                                    <th>Display Name</th>
+                                                    <th>Schema</th>
+                                                    <th>Status</th>
+                                                    <th class="text-center">Cols</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody id="tablesListBody">
+                                                ${renderTablesRowsHtml(t)}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="col-lg-7">
+                            <div class="card h-100">
+                                <div class="card-header d-flex align-items-center justify-content-between">
+                                    <h5 class="card-title mb-0">General Properties</h5>
+                                    <span class="badge ${t.status === 'Created' ? 'text-bg-success' : 'text-bg-warning'} ms-auto">${esc(t.status)}</span>
+                                </div>
+                                <div class="card-body">
+                                    <div class="row g-2">
+                                        <div class="col-md-4">
+                                            <label class="form-label form-label-sm mb-1">Physical Table Name</label>
+                                            <input id="genTableName" class="form-control form-control-sm font-monospace" value="${esc(t.tableName)}" ${canEdit && isDraft ? '' : 'disabled'} />
+                                        </div>
+                                        <div class="col-md-4">
+                                            <label class="form-label form-label-sm mb-1">Display Name</label>
+                                            <input id="genDisplayName" class="form-control form-control-sm" value="${esc(t.displayName)}" ${canEdit ? '' : 'disabled'} />
+                                        </div>
+                                        <div class="col-md-4">
+                                            <label class="form-label form-label-sm mb-1">Schema</label>
+                                            <select id="genSchemaId" class="form-select form-select-sm" ${canEdit && isDraft ? '' : 'disabled'}>
+                                                ${state.schemas.map(s => `<option value="${s.id}" ${s.id === t.schemaId ? 'selected' : ''}>${esc(s.schemaName)} (${esc(s.displayName)})</option>`).join('')}
+                                            </select>
+                                        </div>
+                                        <div class="col-md-4">
+                                            <label class="form-label form-label-sm mb-1">Application Module</label>
+                                            <input id="genAppModule" class="form-control form-control-sm" value="${esc(t.applicationModule)}" ${canEdit ? '' : 'disabled'} />
+                                        </div>
+                                        <div class="col-md-4">
+                                            <label class="form-label form-label-sm mb-1">Table Type</label>
+                                            <select id="genTableType" class="form-select form-select-sm" ${canEdit ? '' : 'disabled'}>
+                                                ${['Transactional', 'Master', 'Reference', 'Junction', 'Log'].map(tp => `<option value="${tp}" ${t.tableType === tp ? 'selected' : ''}>${tp}</option>`).join('')}
+                                            </select>
+                                        </div>
+                                        <div class="col-md-4">
+                                            <label class="form-label form-label-sm mb-1">Lifecycle Status</label>
+                                            <select id="genStatus" class="form-select form-select-sm" ${canEdit ? '' : 'disabled'}>
+                                                ${['Draft', 'Pending Review', 'Approved', 'Execution Pending', 'Created', 'Failed', 'Modified', 'Deprecated'].map(st => `<option value="${st}" ${t.status === st ? 'selected' : ''}>${st}</option>`).join('')}
+                                            </select>
+                                        </div>
+                                        <div class="col-12">
+                                            <label class="form-label form-label-sm mb-1">Business Description</label>
+                                            <textarea id="genDescription" class="form-control form-control-sm" rows="2" ${canEdit ? '' : 'disabled'}>${esc(t.description || '')}</textarea>
+                                        </div>
+                                        <div class="col-12 pt-1">
+                                            <div class="form-check form-switch mb-0">
+                                                <input id="genAuditEnabled" class="form-check-input" type="checkbox" ${t.auditEnabled ? 'checked' : ''} ${canEdit ? '' : 'disabled'} />
+                                                <label class="form-check-label small" for="genAuditEnabled">Enable structural &amp; record audit tracking</label>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="row g-3 align-items-start">
+                        <div class="col-xl-7">
+                            <div class="card">
+                                <div class="card-header d-flex align-items-center justify-content-between">
+                                    <h5 class="card-title mb-0">Columns for <code class="ms-1">${esc(t.tableName)}</code> (${t.columns.length})</h5>
+                                    ${canEdit ? `<button type="button" id="btnAddColumn" class="btn btn-primary btn-sm ms-auto"><i class="bi bi-plus-lg me-1"></i> Add Column</button>` : ''}
+                                </div>
+                                <div class="card-body p-0">
+                                    <div class="table-responsive">
+                                        <table class="table table-sm table-hover align-middle mb-0">
+                                            <thead class="table-light">
+                                                <tr>
+                                                    <th>Ord</th>
+                                                    <th>Column Name</th>
+                                                    <th>PostgreSQL Type</th>
+                                                    <th>Len / Prec</th>
+                                                    <th>Keys</th>
+                                                    <th>Null</th>
+                                                    <th>In Grid</th>
+                                                    <th>In Form</th>
+                                                    <th>Active</th>
+                                                    <th>Actions</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                ${t.columns.map((col, idx) => {
+                                                    const meta = getTypeMeta(col.dataTypeName);
+                                                    return `
+                                                    <tr class="${col.isActive === false ? 'wab-col-inactive' : ''}" data-col-idx="${idx}">
+                                                        <td class="text-nowrap">
+                                                            <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-1 btn-move-up" ${canEdit && idx > 0 ? '' : 'disabled'} title="Move Up">&uarr;</button>
+                                                            <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-1 btn-move-down" ${canEdit && idx < t.columns.length - 1 ? '' : 'disabled'} title="Move Down">&darr;</button>
+                                                        </td>
+                                                        <td>
+                                                            <input class="form-control form-control-sm font-monospace inp-col-name" style="min-width:120px" value="${esc(col.columnName)}" ${canEdit ? '' : 'disabled'} />
+                                                        </td>
+                                                        <td>
+                                                            <select class="form-select form-select-sm sel-col-type" style="min-width:130px" ${canEdit ? '' : 'disabled'}>
+                                                                ${state.dataTypes.map(dt => `<option value="${esc(dt.typeName)}" ${col.dataTypeName === dt.typeName ? 'selected' : ''}>${esc(dt.typeName)}</option>`).join('')}
+                                                            </select>
+                                                        </td>
+                                                        <td class="text-nowrap">
+                                                            ${meta.supportsLength ? `<input type="number" min="1" max="${meta.maxLength || 10485760}" class="form-control form-control-sm inp-col-len" style="width:70px" placeholder="Len" value="${col.length ?? ''}" ${canEdit ? '' : 'disabled'} />` : ''}
+                                                            ${meta.supportsPrecision ? `<div class="d-flex gap-1"><input type="number" min="1" max="${meta.maxPrecision || 1000}" class="form-control form-control-sm inp-col-prec" style="width:55px" placeholder="P" value="${col.precision ?? ''}" ${canEdit ? '' : 'disabled'} /><input type="number" min="0" max="${meta.maxScale || 1000}" class="form-control form-control-sm inp-col-scale" style="width:50px" placeholder="S" value="${col.scale ?? ''}" ${canEdit ? '' : 'disabled'} /></div>` : ''}
+                                                            ${!meta.supportsLength && !meta.supportsPrecision ? '<span class="text-muted">&mdash;</span>' : ''}
+                                                        </td>
+                                                        <td class="text-nowrap">
+                                                            <label class="d-inline-flex align-items-center gap-1 mb-0" style="cursor:pointer" title="Toggle Primary Key">
+                                                                <input type="checkbox" class="form-check-input mt-0 chk-col-pk" ${col.isPrimaryKey ? 'checked' : ''} ${canEdit ? '' : 'disabled'} />
+                                                                <span class="badge ${col.isPrimaryKey ? 'text-bg-warning' : 'text-bg-light border'}">PK</span>
+                                                            </label>
+                                                            ${col.isForeignKey ? `<span class="badge text-bg-info ms-1" title="${esc(col.fkReference || '')}">FK</span>` : ''}
+                                                        </td>
+                                                        <td class="text-center">
+                                                            <input type="checkbox" class="form-check-input chk-col-null" ${col.isNullable ? 'checked' : ''} ${canEdit && !col.isPrimaryKey ? '' : 'disabled'} />
+                                                        </td>
+                                                        <td>
+                                                            <div class="form-check form-switch mb-0">
+                                                                <input type="checkbox" class="form-check-input chk-col-grid" ${col.inGrid ? 'checked' : ''} ${canEdit ? '' : 'disabled'} />
+                                                            </div>
+                                                        </td>
+                                                        <td>
+                                                            <div class="form-check form-switch mb-0">
+                                                                <input type="checkbox" class="form-check-input chk-col-form" ${col.inForm ? 'checked' : ''} ${canEdit ? '' : 'disabled'} />
+                                                            </div>
+                                                        </td>
+                                                        <td>
+                                                            <div class="form-check form-switch mb-0">
+                                                                <input type="checkbox" class="form-check-input chk-col-active" ${col.isActive !== false ? 'checked' : ''} ${canEdit ? '' : 'disabled'} />
+                                                            </div>
+                                                        </td>
+                                                        <td class="text-nowrap">
+                                                            <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2 btn-col-edit" title="Properties &amp; FK Relationship">Edit</button>
+                                                            <button type="button" class="btn btn-outline-danger btn-sm py-0 px-2 btn-col-del" ${canEdit ? '' : 'disabled'} title="Remove Column">&times;</button>
+                                                        </td>
+                                                    </tr>`;
+                                                }).join('')}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="col-xl-5">
+                            <div class="wab-sql-panel mb-3">
+                                <div class="wab-sql-header">
+                                    <div>
+                                        <div class="small fw-bold text-uppercase">SQL Preview</div>
+                                        <div class="small text-secondary">Live PostgreSQL DDL</div>
+                                    </div>
+                                    <div class="d-flex gap-1">
+                                        <button type="button" id="btnCopySqlSide" class="btn btn-outline-light btn-sm py-0">Copy</button>
+                                    </div>
+                                </div>
+                                <pre id="sideSqlPreviewCode" class="wab-sql-code">${esc(ddl)}</pre>
+                            </div>
+
+                            <div id="sideValidationBox">
+                                ${renderValidationSummaryHtml(t, validation)}
+                            </div>
+                        </div>
+                    </div>`;
+            };
+
+            const renderRelationshipsTab = (t, constraints) => {
+                const canEdit = state.canDesign;
+                return `
+                    <div class="card">
+                        <div class="card-header d-flex align-items-center justify-content-between">
+                            ${canEdit ? `
+                                <button type="button" id="btnOpenAddFk" class="btn btn-primary btn-sm" ${state.referenceTables.length === 0 ? 'disabled title="Create another table with a Primary Key first"' : ''}>
+                                    <i class="bi bi-plus-lg me-1"></i> Add FK Relationship
+                                </button>
+                            ` : ''}
+                        </div>
+                        <div class="card-body p-0">
+                            <div class="table-responsive">
+                                <table class="table table-striped table-hover mb-0">
+                                    <thead>
+                                        <tr>
+                                            <th>Constraint Name</th>
+                                            <th>Type</th>
+                                            <th>Column(s)</th>
+                                            <th>Reference / Definition</th>
+                                            <th style="width: 110px">Actions</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        ${constraints.length === 0 ? `
+                                            <tr><td colspan="5" class="text-center text-muted py-4">No constraints defined yet.</td></tr>
+                                        ` : constraints.map(con => `
+                                            <tr>
+                                                <td><code>${esc(con.name)}</code></td>
+                                                <td><span class="badge ${con.type === 'PRIMARY KEY' ? 'text-bg-warning' : con.type === 'FOREIGN KEY' ? 'text-bg-info' : 'text-bg-secondary'}">${esc(con.type)}</span></td>
+                                                <td><code>${esc(con.cols)}</code></td>
+                                                <td><code>${esc(con.details)}</code></td>
+                                                <td>
+                                                    ${con.type === 'FOREIGN KEY' && canEdit ? `<button type="button" class="btn btn-outline-danger btn-sm py-0 btn-remove-fk" data-col-idx="${con.colIndex}">Remove</button>` : '<span class="text-muted small">—</span>'}
+                                                </td>
+                                            </tr>
+                                        `).join('')}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>`;
+            };
+
+            const renderSqlTab = (t, validation, ddl) => {
+                return `
+                    <div class="row g-3">
+                        <div class="col-xl-7">
+                            <div class="wab-sql-panel">
+                                <div class="wab-sql-header">
+                                    <div>
+                                        <div class="small fw-bold text-uppercase">PostgreSQL DDL Script ${state.manualSqlMode ? '(MANUAL EDIT)' : '(AUTO-GENERATED)'}</div>
+                                        <div class="small text-secondary">${esc(t.schemaName)}.${esc(t.tableName)}</div>
+                                    </div>
+                                    <div class="d-flex gap-2">
+                                        ${state.canManualSql ? `<button type="button" id="btnToggleManualSql" class="btn btn-outline-light btn-sm py-0">${state.manualSqlMode ? 'Reset Auto-SQL' : 'DBA Manual Edit'}</button>` : ''}
+                                        <button type="button" id="btnCopySqlFull" class="btn btn-outline-light btn-sm py-0">Copy</button>
+                                    </div>
+                                </div>
+                                ${state.manualSqlMode
+                                    ? `<textarea id="manualSqlEditor" class="wab-sql-editor">${esc(ddl)}</textarea>`
+                                    : `<pre class="wab-sql-code">${esc(ddl)}</pre>`}
+                            </div>
+                        </div>
+                        <div class="col-xl-5">
+                            <div class="card">
+                                <div class="card-header"><h5 class="card-title mb-0">Pre-Execution Validation Checklist</h5></div>
+                                <div class="card-body">
+                                    <div class="alert ${validation.isValid ? 'alert-success' : 'alert-danger'}">
+                                        <strong>${validation.isValid ? 'Ready for Execution' : 'Blocking Validation Errors Found'}</strong>
+                                        ${validation.errors.map(e => `<div class="small mt-1">&bull; ${esc(e)}</div>`).join('')}
+                                        ${validation.warnings.map(w => `<div class="small text-warning-emphasis mt-1">&bull; Warning: ${esc(w)}</div>`).join('')}
+                                    </div>
+                                    <div class="d-grid gap-2">
+                                        <button type="button" id="btnSqlTabSave" class="btn btn-outline-primary" ${state.canDesign ? '' : 'disabled'}>Save Draft Metadata</button>
+                                        <button type="button" id="btnSqlTabExec" class="btn btn-success" ${validation.isValid && state.canExecute ? '' : 'disabled'}>Execute DDL via Npgsql</button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>`;
+            };
+
+            const selectTable = async (tableId) => {
+                if (!tableId || state.table?.id === tableId) return;
+                if (state.dirty && !confirm('You have unsaved changes on the current table. Discard them and switch tables?')) {
+                    return;
+                }
+                try {
+                    const resp = await fetch(`/Wab/Designer/${encodeURIComponent(tableId)}/Detail`);
+                    const data = await resp.json().catch(() => ({}));
+                    if (!resp.ok || !data.activeTable) {
+                        showToast(data.error || 'Could not load selected table.', 'error');
+                        return;
+                    }
+                    state.table = data.activeTable;
+                    state.referenceTables = data.referenceTables || [];
+                    state.manualSqlMode = false;
+                    state.manualSqlDraft = null;
+                    state.dirty = false;
+                    window.history.replaceState(null, '', `/Wab/Designer?tableId=${encodeURIComponent(tableId)}`);
+                    renderWorkspace();
+                } catch {
+                    showToast('Failed to load selected table details.', 'error');
+                }
+            };
+
+            const bindTableRowsClicks = () => {
+                document.querySelectorAll('#tablesListBody tr[data-table-id]').forEach(row => {
+                    row.addEventListener('click', () => selectTable(row.dataset.tableId));
+                });
+            };
+
+            const bindGeneralAndColumnsEvents = () => {
+                const t = state.table;
+                const markDirtyAndRefresh = () => {
+                    state.dirty = true;
+                    refreshSideSqlAndValidation();
+                };
+
+                document.getElementById('tblSearchFilter')?.addEventListener('input', (e) => {
+                    state.tableSearch = e.target.value;
+                    const tbody = document.getElementById('tablesListBody');
+                    if (tbody) {
+                        tbody.innerHTML = renderTablesRowsHtml(t);
+                        bindTableRowsClicks();
+                    }
+                });
+                bindTableRowsClicks();
+
+                document.getElementById('genTableName')?.addEventListener('change', (e) => {
+                    t.tableName = e.target.value.trim();
+                    markDirtyAndRefresh();
+                });
+                document.getElementById('genDisplayName')?.addEventListener('change', (e) => {
+                    t.displayName = e.target.value;
+                    markDirtyAndRefresh();
+                });
+                document.getElementById('genSchemaId')?.addEventListener('change', (e) => {
+                    t.schemaId = e.target.value;
+                    const schemaObj = state.schemas.find(s => s.id === t.schemaId);
+                    if (schemaObj) t.schemaName = schemaObj.schemaName;
+                    markDirtyAndRefresh();
+                });
+                document.getElementById('genAppModule')?.addEventListener('change', (e) => {
+                    t.applicationModule = e.target.value;
+                    markDirtyAndRefresh();
+                });
+                document.getElementById('genTableType')?.addEventListener('change', (e) => {
+                    t.tableType = e.target.value;
+                    markDirtyAndRefresh();
+                });
+                document.getElementById('genStatus')?.addEventListener('change', (e) => {
+                    t.status = e.target.value;
+                    markDirtyAndRefresh();
+                });
+                document.getElementById('genDescription')?.addEventListener('change', (e) => {
+                    t.description = e.target.value;
+                    markDirtyAndRefresh();
+                });
+                document.getElementById('genAuditEnabled')?.addEventListener('change', (e) => {
+                    t.auditEnabled = e.target.checked;
+                    markDirtyAndRefresh();
+                });
+
+                bindColumnEvents();
+            };
+
+            const bindColumnEvents = () => {
+                const t = state.table;
+                document.getElementById('btnAddColumn')?.addEventListener('click', () => {
+                    const n = t.columns.length + 1;
+                    const varcharType = getTypeMeta('VARCHAR');
+                    t.columns.push({
+                        id: null,
+                        dataTypeId: varcharType.id || null,
+                        dataTypeName: 'VARCHAR',
+                        ordinalPosition: n,
+                        columnName: `new_col_${n}`,
+                        displayName: `New Column ${n}`,
+                        description: '',
+                        length: 100,
+                        precision: null,
+                        scale: null,
+                        isPrimaryKey: false,
+                        isForeignKey: false,
+                        fkReference: '',
+                        isNullable: true,
+                        isUnique: false,
+                        defaultValue: '',
+                        identityMode: 'NONE',
+                        inGrid: true,
+                        inForm: true,
+                        isActive: true
+                    });
+                    state.dirty = true;
+                    renderWorkspace();
+                });
+
+                document.getElementById('btnCopySqlSide')?.addEventListener('click', () => copySqlToClipboard());
+
+                document.querySelectorAll('#designerWorkspace tr[data-col-idx]').forEach(row => {
+                    const idx = Number(row.dataset.colIdx);
+                    const col = t.columns[idx];
+
+                    row.querySelector('.btn-move-up')?.addEventListener('click', () => {
+                        if (idx <= 0) return;
+                        [t.columns[idx - 1], t.columns[idx]] = [t.columns[idx], t.columns[idx - 1]];
+                        state.dirty = true;
+                        renderWorkspace();
+                    });
+                    row.querySelector('.btn-move-down')?.addEventListener('click', () => {
+                        if (idx >= t.columns.length - 1) return;
+                        [t.columns[idx + 1], t.columns[idx]] = [t.columns[idx], t.columns[idx + 1]];
+                        state.dirty = true;
+                        renderWorkspace();
+                    });
+                    row.querySelector('.inp-col-name')?.addEventListener('change', (e) => {
+                        col.columnName = e.target.value.trim();
+                        state.dirty = true;
+                        renderWorkspace();
+                    });
+                    row.querySelector('.sel-col-type')?.addEventListener('change', (e) => {
+                        col.dataTypeName = e.target.value;
+                        const meta = getTypeMeta(col.dataTypeName);
+                        col.length = meta.supportsLength ? (col.length || meta.defaultLength || 100) : null;
+                        col.precision = meta.supportsPrecision ? (col.precision || meta.defaultPrecision || 12) : null;
+                        col.scale = meta.supportsScale ? (col.scale ?? meta.defaultScale ?? 2) : null;
+                        if (!meta.supportsIdentity) col.identityMode = 'NONE';
+                        state.dirty = true;
+                        renderWorkspace();
+                    });
+                    row.querySelector('.inp-col-len')?.addEventListener('change', (e) => {
+                        col.length = e.target.value ? Number(e.target.value) : null;
+                        state.dirty = true;
+                        renderWorkspace();
+                    });
+                    row.querySelector('.inp-col-prec')?.addEventListener('change', (e) => {
+                        col.precision = e.target.value ? Number(e.target.value) : null;
+                        state.dirty = true;
+                        renderWorkspace();
+                    });
+                    row.querySelector('.inp-col-scale')?.addEventListener('change', (e) => {
+                        col.scale = e.target.value !== '' ? Number(e.target.value) : null;
+                        state.dirty = true;
+                        renderWorkspace();
+                    });
+                    row.querySelector('.chk-col-pk')?.addEventListener('change', (e) => {
+                        col.isPrimaryKey = e.target.checked;
+                        if (col.isPrimaryKey) col.isNullable = false;
+                        state.dirty = true;
+                        renderWorkspace();
+                    });
+                    row.querySelector('.chk-col-null')?.addEventListener('change', (e) => {
+                        col.isNullable = e.target.checked;
+                        state.dirty = true;
+                        renderWorkspace();
+                    });
+                    row.querySelector('.chk-col-grid')?.addEventListener('change', (e) => {
+                        col.inGrid = e.target.checked;
+                        state.dirty = true;
+                    });
+                    row.querySelector('.chk-col-form')?.addEventListener('change', (e) => {
+                        col.inForm = e.target.checked;
+                        state.dirty = true;
+                    });
+                    row.querySelector('.chk-col-active')?.addEventListener('change', (e) => {
+                        col.isActive = e.target.checked;
+                        state.dirty = true;
+                        renderWorkspace();
+                    });
+                    row.querySelector('.btn-col-edit')?.addEventListener('click', () => openColumnPropsModal(idx));
+                    row.querySelector('.btn-col-del')?.addEventListener('click', () => {
+                        t.columns.splice(idx, 1);
+                        state.dirty = true;
+                        renderWorkspace();
+                    });
+                });
+            };
+
+            const bindRelationshipEvents = () => {
+                document.getElementById('btnOpenAddFk')?.addEventListener('click', openAddFkModal);
+                document.querySelectorAll('.btn-remove-fk').forEach(btn => {
+                    btn.addEventListener('click', () => {
+                        const idx = Number(btn.dataset.colIdx);
+                        const col = state.table.columns[idx];
+                        if (!col) return;
+                        col.isForeignKey = false;
+                        col.fkReference = '';
+                        state.dirty = true;
+                        renderWorkspace();
+                    });
+                });
+            };
+
+            const bindSqlTabEvents = () => {
+                document.getElementById('btnToggleManualSql')?.addEventListener('click', () => {
+                    state.manualSqlMode = !state.manualSqlMode;
+                    state.manualSqlDraft = state.manualSqlMode ? generateDdl(state.table) : null;
+                    renderWorkspace();
+                });
+                document.getElementById('manualSqlEditor')?.addEventListener('input', (e) => {
+                    state.manualSqlDraft = e.target.value;
+                });
+                document.getElementById('btnCopySqlFull')?.addEventListener('click', () => copySqlToClipboard());
+                document.getElementById('btnSqlTabSave')?.addEventListener('click', saveDraft);
+                document.getElementById('btnSqlTabExec')?.addEventListener('click', openExecuteModal);
+            };
+
+            const copySqlToClipboard = () => {
+                if (!state.table) return;
+                const sql = state.manualSqlMode && state.manualSqlDraft !== null ? state.manualSqlDraft : generateDdl(state.table);
+                navigator.clipboard?.writeText(sql).catch(() => {});
+                showToast('PostgreSQL DDL copied to clipboard.');
+            };
+
+            const buildReferenceTableOptionsHtml = (includeNoneOption) => {
+                const bySchema = new Map();
+                state.referenceTables.forEach(rt => {
+                    const schema = rt.schemaName || 'public';
+                    if (!bySchema.has(schema)) bySchema.set(schema, []);
+                    bySchema.get(schema).push(rt);
+                });
+
+                let html = includeNoneOption ? '<option value="">— None (No Foreign Key) —</option>' : '';
+                for (const [schema, list] of bySchema.entries()) {
+                    const opts = list.map(rt =>
+                        `<option value="${esc(rt.qualifiedName)}">${esc(rt.qualifiedName)} (${esc(rt.displayName)})</option>`
+                    ).join('');
+                    html += `<optgroup label="${esc(schema)}">${opts}</optgroup>`;
+                }
+                return html;
+            };
+
+            const populateTargetColumnSelect = (tableSelectEl, colSelectEl, selectedTableQualified, selectedColName) => {
+                const target = state.referenceTables.find(rt => rt.qualifiedName === selectedTableQualified);
+                if (!target) {
+                    colSelectEl.innerHTML = '<option value="">— Select target table first —</option>';
+                    colSelectEl.disabled = true;
+                    return;
+                }
+                colSelectEl.disabled = false;
+                colSelectEl.innerHTML = target.targetColumns.map(tc =>
+                    `<option value="${esc(tc.columnName)}" ${tc.columnName === selectedColName ? 'selected' : ''}>${esc(tc.columnName)} (${esc(tc.dataTypeName)}${tc.isPrimaryKey ? ' PK' : ' UNIQUE'})</option>`
+                ).join('');
+            };
+
+            const buildFkRefExpr = (qualifiedTable, targetCol, onDelete, onUpdate) => {
+                if (!qualifiedTable || !targetCol) return '';
+                return `${qualifiedTable}(${targetCol}) ON DELETE ${onDelete} ON UPDATE ${onUpdate}`;
+            };
+
+            const openColumnPropsModal = (idx) => {
+                const col = state.table.columns[idx];
+                const meta = getTypeMeta(col.dataTypeName);
+
+                document.getElementById('cpColIndex').value = idx;
+                document.getElementById('colPropsModalTitle').textContent = `Column Properties — ${col.columnName}`;
+                document.getElementById('cpDisplayName').value = col.displayName || '';
+                document.getElementById('cpDefaultVal').value = col.defaultValue || '';
+                document.getElementById('cpUnique').checked = !!col.isUnique;
+                document.getElementById('cpDescription').value = col.description || '';
+
+                const idSel = document.getElementById('cpIdentityMode');
+                idSel.value = col.identityMode || 'NONE';
+                idSel.disabled = !meta.supportsIdentity;
+                document.getElementById('cpIdentityHint').textContent = meta.supportsIdentity
+                    ? 'Identity enabled for this integer type.'
+                    : `Data type ${col.dataTypeName} does not support IDENTITY.`;
+
+                const fkTableSel = document.getElementById('cpFkTable');
+                const fkColSel = document.getElementById('cpFkColumn');
+                fkTableSel.innerHTML = buildReferenceTableOptionsHtml(true);
+
+                const rawFk = col.fkReference || '';
+                document.getElementById('cpFkRef').value = rawFk;
+
+                const match = rawFk.match(/^([a-z0-9_.]+\.[a-z0-9_]+)\(([^)]+)\)/i);
+                if (match) {
+                    fkTableSel.value = match[1];
+                    populateTargetColumnSelect(fkTableSel, fkColSel, match[1], match[2]);
+                } else {
+                    fkTableSel.value = '';
+                    populateTargetColumnSelect(fkTableSel, fkColSel, '', '');
+                }
+
+                loadCpFkPreview(fkTableSel.value, fkColSel.value);
+                bootstrap.Modal.getOrCreateInstance(document.getElementById('colPropsModal')).show();
+            };
+
+            const fetchReferenceSampleRows = async (qualifiedTable, columnName) => {
+                if (!qualifiedTable || !columnName || !qualifiedTable.includes('.')) return [];
+                const [schemaName, tableName] = qualifiedTable.split('.', 2);
+                const params = new URLSearchParams({
+                    schemaName,
+                    tableName,
+                    columnName,
+                    tableId: state.table?.id || ''
+                });
+                try {
+                    const resp = await fetch(`/Wab/Designer/ReferencePreview?${params.toString()}`);
+                    if (!resp.ok) return [];
+                    return await resp.json();
+                } catch {
+                    return [];
+                }
+            };
+
+            const loadCpFkPreview = async (qualifiedTable, columnName) => {
+                const container = document.getElementById('cpFkPreviewContainer');
+                const box = document.getElementById('cpFkPreviewBox');
+                if (!container || !box) return;
+                if (!qualifiedTable || !columnName) {
+                    container.classList.add('d-none');
+                    box.innerHTML = '';
+                    return;
+                }
+                container.classList.remove('d-none');
+                box.innerHTML = '<span class="text-muted">Loading sample records...</span>';
+                const rows = await fetchReferenceSampleRows(qualifiedTable, columnName);
+                if (rows.length === 0) {
+                    box.innerHTML = '<span class="text-muted">No existing rows found in target table (or table is still in Draft).</span>';
+                    return;
+                }
+                box.innerHTML = rows.map(r => `<div>${esc(r.displayLabel)}</div>`).join('');
+            };
+
+            const cpFkTableEl = document.getElementById('cpFkTable');
+            const cpFkColEl = document.getElementById('cpFkColumn');
+            const cpOnDelEl = document.getElementById('cpOnDelete');
+            const cpOnUpdEl = document.getElementById('cpOnUpdate');
+            const syncCpFkExpr = () => {
+                const tbl = cpFkTableEl.value;
+                const col = cpFkColEl.value;
+                document.getElementById('cpFkRef').value = tbl && col
+                    ? buildFkRefExpr(tbl, col, cpOnDelEl.value, cpOnUpdEl.value)
+                    : '';
+                loadCpFkPreview(tbl, col);
+            };
+            cpFkTableEl?.addEventListener('change', () => {
+                populateTargetColumnSelect(cpFkTableEl, cpFkColEl, cpFkTableEl.value, '');
+                syncCpFkExpr();
+            });
+            cpFkColEl?.addEventListener('change', syncCpFkExpr);
+            cpOnDelEl?.addEventListener('change', syncCpFkExpr);
+            cpOnUpdEl?.addEventListener('change', syncCpFkExpr);
+
+            document.getElementById('colPropsForm')?.addEventListener('submit', (e) => {
+                e.preventDefault();
+                const idx = Number(document.getElementById('cpColIndex').value);
+                const col = state.table.columns[idx];
+                if (!col) return;
+
+                col.displayName = document.getElementById('cpDisplayName').value.trim() || col.columnName;
+                col.defaultValue = document.getElementById('cpDefaultVal').value.trim();
+                col.identityMode = document.getElementById('cpIdentityMode').value;
+                col.isUnique = document.getElementById('cpUnique').checked;
+                col.fkReference = document.getElementById('cpFkRef').value.trim();
+                col.isForeignKey = !!col.fkReference;
+                col.description = document.getElementById('cpDescription').value.trim();
+                state.dirty = true;
+
+                bootstrap.Modal.getInstance(document.getElementById('colPropsModal'))?.hide();
+                renderWorkspace();
+            });
+
+            const openAddFkModal = () => {
+                const t = state.table;
+                document.getElementById('addFkError').classList.add('d-none');
+
+                const srcSel = document.getElementById('fkSourceCol');
+                srcSel.innerHTML = t.columns
+                    .filter(c => c.isActive !== false && !c.isPrimaryKey)
+                    .map(c => `<option value="${esc(c.columnName)}">${esc(c.columnName)} (${esc(c.dataTypeName)})</option>`)
+                    .join('');
+
+                const tgtTblSel = document.getElementById('fkTargetTable');
+                const tgtColSel = document.getElementById('fkTargetCol');
+                tgtTblSel.innerHTML = buildReferenceTableOptionsHtml(false);
+
+                populateTargetColumnSelect(tgtTblSel, tgtColSel, tgtTblSel.value, '');
+                bootstrap.Modal.getOrCreateInstance(document.getElementById('addFkModal')).show();
+            };
+
+            document.getElementById('fkTargetTable')?.addEventListener('change', () => {
+                const tgtTblSel = document.getElementById('fkTargetTable');
+                const tgtColSel = document.getElementById('fkTargetCol');
+                populateTargetColumnSelect(tgtTblSel, tgtColSel, tgtTblSel.value, '');
+            });
+
+            document.getElementById('addFkForm')?.addEventListener('submit', (e) => {
+                e.preventDefault();
+                const errEl = document.getElementById('addFkError');
+                errEl.classList.add('d-none');
+
+                const srcColName = document.getElementById('fkSourceCol').value;
+                const tgtTable = document.getElementById('fkTargetTable').value;
+                const tgtCol = document.getElementById('fkTargetCol').value;
+                const onDel = document.getElementById('fkOnDelete').value;
+                const onUpd = document.getElementById('fkOnUpdate').value;
+                const showInForm = document.getElementById('fkShowInForm').checked;
+
+                const col = state.table.columns.find(c => c.columnName === srcColName);
+                if (!col || !tgtTable || !tgtCol) {
+                    errEl.textContent = 'Select a source column, target table, and target column.';
+                    errEl.classList.remove('d-none');
+                    return;
+                }
+
+                col.isForeignKey = true;
+                col.fkReference = buildFkRefExpr(tgtTable, tgtCol, onDel, onUpd);
+                if (showInForm) col.inForm = true;
+                state.dirty = true;
+
+                bootstrap.Modal.getInstance(document.getElementById('addFkModal'))?.hide();
+                showToast(`Linked ${col.columnName} -> ${tgtTable}(${tgtCol}).`);
+                renderWorkspace();
+            });
+
+            const openUiPreviewModal = () => {
+                const t = state.table;
+                if (!t) return;
+                const gridCols = t.columns.filter(c => c.isActive !== false && c.inGrid);
+                const formCols = t.columns.filter(c => c.isActive !== false && c.inForm);
+
+                const inputFor = (col) => {
+                    if (col.isForeignKey) {
+                        const refLabel = col.fkReference ? col.fkReference.split(' ')[0] : 'Lookup';
+                        return `
+                            <select class="form-select" data-fk-lookup-ref="${esc(col.fkReference || '')}">
+                                <option value="">Select ${esc(col.displayName || col.columnName)} (${esc(refLabel)})...</option>
+                            </select>`;
+                    }
+                    const dt = (col.dataTypeName || '').toUpperCase();
+                    if (dt === 'BOOLEAN') return `<div class="form-check mt-1"><input type="checkbox" class="form-check-input" id="prev_${esc(col.columnName)}" /><label class="form-check-label" for="prev_${esc(col.columnName)}">Yes</label></div>`;
+                    if (dt === 'DATE') return `<input type="date" class="form-control" />`;
+                    if (dt === 'TIME') return `<input type="time" class="form-control" />`;
+                    if (dt.includes('TIMESTAMP')) return `<input type="datetime-local" class="form-control" />`;
+                    if (['SMALLINT', 'INTEGER', 'BIGINT', 'NUMERIC', 'DECIMAL', 'REAL', 'DOUBLE PRECISION'].includes(dt)) {
+                        return `<input type="number" class="form-control" placeholder="${esc(col.defaultValue || '0')}" />`;
+                    }
+                    if (['TEXT', 'JSON', 'JSONB', 'XML'].includes(dt)) {
+                        return `<textarea class="form-control" rows="2" placeholder="${esc(col.defaultValue || '')}"></textarea>`;
+                    }
+                    return `<input type="text" class="form-control" ${col.length ? `maxlength="${col.length}"` : ''} placeholder="${esc(col.defaultValue || '')}" />`;
+                };
+
+                document.getElementById('uiPreviewModalTitle').textContent = `Auto-Generated WAB End-User UI Preview — ${t.displayName}`;
+                document.getElementById('uiPreviewModalBody').innerHTML = `
+                    <div class="alert alert-info mb-3">
+                        Driven directly by Column Designer metadata (<code>In Grid</code>, <code>In Form</code>, <code>Display Name</code>, <code>Data Type</code>, <code>NOT NULL</code>, and Foreign Key lookup relationships).
+                    </div>
+                    <h6 class="fw-bold mb-2">1. Generated Data Grid (${gridCols.length} Visible Columns)</h6>
+                    <div class="card mb-4">
+                        <div class="table-responsive">
+                            <table class="table table-striped table-sm mb-0">
+                                <thead class="table-light">
+                                    <tr>${gridCols.length ? gridCols.map(c => `<th>${esc(c.displayName || c.columnName)}</th>`).join('') : '<th class="text-muted">No columns marked In Grid</th>'}</tr>
+                                </thead>
+                                <tbody>
+                                    ${gridCols.length ? `<tr>${gridCols.map(c => `<td class="small text-muted">${c.isForeignKey ? 'Lookup: ' + esc((c.fkReference || '').split(' ')[0]) : 'Sample ' + esc(c.dataTypeName)}</td>`).join('')}</tr>` : ''}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                    <h6 class="fw-bold mb-2">2. Generated Entry Form (${formCols.length} Visible Fields)</h6>
+                    <div class="card">
+                        <div class="card-body">
+                            <div class="row g-3">
+                                ${formCols.length ? formCols.map(c => `
+                                    <div class="col-md-6">
+                                        <label class="form-label">
+                                            ${esc(c.displayName || c.columnName)}
+                                            ${!c.isNullable ? '<span class="text-danger">*</span>' : ''}
+                                            ${c.isForeignKey ? '<span class="badge text-bg-info ms-1">FK Lookup</span>' : ''}
+                                        </label>
+                                        ${inputFor(c)}
+                                        ${c.description ? `<div class="form-text">${esc(c.description)}</div>` : ''}
+                                    </div>
+                                `).join('') : '<div class="col-12 text-muted">No columns marked In Form.</div>'}
+                            </div>
+                        </div>
+                    </div>`;
+
+                bootstrap.Modal.getOrCreateInstance(document.getElementById('uiPreviewModal')).show();
+
+                document.querySelectorAll('#uiPreviewModalBody select[data-fk-lookup-ref]').forEach(async (sel) => {
+                    const raw = sel.dataset.fkLookupRef || '';
+                    const m = raw.match(/^([a-z0-9_.]+\.[a-z0-9_]+)\(([^)]+)\)/i);
+                    if (!m) return;
+                    const rows = await fetchReferenceSampleRows(m[1], m[2]);
+                    if (rows.length > 0) {
+                        rows.forEach(r => {
+                            const opt = document.createElement('option');
+                            opt.value = r.keyValue;
+                            opt.textContent = r.displayLabel;
+                            sel.appendChild(opt);
+                        });
+                    } else {
+                        ['Sample Record #1', 'Sample Record #2'].forEach(label => {
+                            const opt = document.createElement('option');
+                            opt.textContent = label;
+                            sel.appendChild(opt);
+                        });
+                    }
+                });
+            };
+
+            const saveDraft = async () => {
+                if (!state.table) return false;
+                const t = state.table;
+                const payload = {
+                    schemaId: t.schemaId,
+                    tableName: t.tableName,
+                    displayName: t.displayName,
+                    applicationModule: t.applicationModule,
+                    tableType: t.tableType,
+                    status: t.status,
+                    description: t.description,
+                    auditEnabled: !!t.auditEnabled,
+                    columns: t.columns.map(c => ({
+                        id: c.id || null,
+                        columnName: c.columnName,
+                        displayName: c.displayName,
+                        description: c.description || null,
+                        dataTypeName: c.dataTypeName,
+                        length: c.length ?? null,
+                        precision: c.precision ?? null,
+                        scale: c.scale ?? null,
+                        isPrimaryKey: !!c.isPrimaryKey,
+                        isForeignKey: !!c.isForeignKey,
+                        fkReference: c.fkReference || null,
+                        isNullable: !!c.isNullable,
+                        isUnique: !!c.isUnique,
+                        defaultValue: c.defaultValue || null,
+                        identityMode: c.identityMode || 'NONE',
+                        inGrid: !!c.inGrid,
+                        inForm: !!c.inForm,
+                        isActive: c.isActive !== false
+                    }))
+                };
+
+                const resp = await fetch(`/Wab/Designer/${t.id}/Save`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'RequestVerificationToken': antiForgeryToken
+                    },
+                    body: JSON.stringify(payload)
+                });
+
+                const data = await resp.json().catch(() => ({}));
+                if (!resp.ok) {
+                    showToast(data.error || 'Failed to save draft.', 'error');
+                    return false;
+                }
+
+                state.table = data;
+                state.dirty = false;
+                syncTableSummaryRow(data);
+                showToast(`Saved draft metadata for ${data.schemaName}.${data.tableName}.`);
+                renderWorkspace();
+                return true;
+            };
+
+            const openExecuteModal = async () => {
+                if (!state.table) return;
+                if (state.dirty) {
+                    const saved = await saveDraft();
+                    if (!saved) return;
+                }
+                const t = state.table;
+                const sql = state.manualSqlMode && state.manualSqlDraft !== null ? state.manualSqlDraft : generateDdl(t);
+                document.getElementById('execDdlError').classList.add('d-none');
+                document.getElementById('execDdlMeta').innerHTML = `
+                    <strong>Target Environment:</strong> ${esc(t.environmentCode)} (<code>${esc(t.connectionName)}</code>)<br/>
+                    <strong>Transaction Mode:</strong> Transactional (auto-rollback on PostgreSQL error)`;
+                document.getElementById('execDdlSqlPreview').textContent = sql;
+                bootstrap.Modal.getOrCreateInstance(document.getElementById('executeDdlModal')).show();
+            };
+
+            document.getElementById('btnConfirmExecuteDdl')?.addEventListener('click', async () => {
+                const t = state.table;
+                const btn = document.getElementById('btnConfirmExecuteDdl');
+                const errEl = document.getElementById('execDdlError');
+                errEl.classList.add('d-none');
+                btn.disabled = true;
+
+                try {
+                    const manualSql = state.manualSqlMode && state.manualSqlDraft !== null ? state.manualSqlDraft : null;
+                    const resp = await fetch(`/Wab/Designer/${t.id}/Execute`, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'RequestVerificationToken': antiForgeryToken
+                        },
+                        body: JSON.stringify({ manualSql })
+                    });
+                    const data = await resp.json().catch(() => ({}));
+                    if (!resp.ok) {
+                        errEl.textContent = data.error || 'DDL execution failed.';
+                        errEl.classList.remove('d-none');
+                        return;
+                    }
+                    window.location.href = `/Wab/Designer?tableId=${t.id}`;
+                } finally {
+                    btn.disabled = false;
+                }
+            });
+
+            document.querySelectorAll('#designerTabs [data-tab]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    state.activeTab = btn.dataset.tab;
+                    renderWorkspace();
+                });
+            });
+
+            document.getElementById('btnSaveDraft')?.addEventListener('click', saveDraft);
+            document.getElementById('btnValidate')?.addEventListener('click', () => {
+                if (!state.table) return;
+                const res = validateTable(state.table);
+                showToast(
+                    res.isValid ? `Validation passed (${res.warnings.length} warning(s)).` : res.errors[0],
+                    res.isValid ? 'success' : 'error');
+            });
+            document.getElementById('btnPreviewUi')?.addEventListener('click', openUiPreviewModal);
+            document.getElementById('btnOpenExecuteDdl')?.addEventListener('click', openExecuteModal);
+
+            document.getElementById('newTableForm')?.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const errEl = document.getElementById('newTableError');
+                errEl.classList.add('d-none');
+
+                const fd = new FormData(e.target);
+                const payload = {
+                    schemaId: fd.get('schemaId'),
+                    tableName: (fd.get('tableName') || '').toString().trim(),
+                    displayName: (fd.get('displayName') || '').toString().trim(),
+                    description: (fd.get('description') || '').toString().trim(),
+                    auditEnabled: true
+                };
+
+                const btn = document.getElementById('btnCreateTableSubmit');
+                btn.disabled = true;
+                try {
+                    const resp = await fetch('/Wab/Designer/CreateTable', {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'RequestVerificationToken': antiForgeryToken
+                        },
+                        body: JSON.stringify(payload)
+                    });
+                    const data = await resp.json().catch(() => ({}));
+                    if (!resp.ok) {
+                        errEl.textContent = data.error || 'Could not create draft table.';
+                        errEl.classList.remove('d-none');
+                        return;
+                    }
+                    window.location.href = `/Wab/Designer?tableId=${data.id}`;
+                } finally {
+                    btn.disabled = false;
+                }
+            });
+
+            let reopenNewTableAfterSchema = false;
+
+            document.getElementById('btnOpenQuickSchemaFromTable')?.addEventListener('click', () => {
+                reopenNewTableAfterSchema = true;
+                const newTblEl = document.getElementById('newTableModal');
+                const quickEl = document.getElementById('quickCreateSchemaModal');
+                if (!quickEl) return;
+                if (newTblEl) bootstrap.Modal.getOrCreateInstance(newTblEl).hide();
+                document.getElementById('quickSchemaError')?.classList.add('d-none');
+                bootstrap.Modal.getOrCreateInstance(quickEl).show();
+            });
+
+            document.getElementById('btnCreateSchemaFromBanner')?.addEventListener('click', () => {
+                reopenNewTableAfterSchema = false;
+                document.getElementById('quickSchemaError')?.classList.add('d-none');
+            });
+
+            document.getElementById('btnCancelQuickSchema')?.addEventListener('click', () => {
+                if (reopenNewTableAfterSchema) {
+                    const newTblEl = document.getElementById('newTableModal');
+                    if (newTblEl) setTimeout(() => bootstrap.Modal.getOrCreateInstance(newTblEl).show(), 150);
+                    reopenNewTableAfterSchema = false;
+                }
+            });
+
+            document.getElementById('quickCreateSchemaForm')?.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const errEl = document.getElementById('quickSchemaError');
+                errEl.classList.add('d-none');
+
+                const fd = new FormData(e.target);
+                const formBody = new URLSearchParams();
+                const connId = (fd.get('ConnectionId') || '').toString().trim();
+                if (connId) formBody.append('ConnectionId', connId);
+                formBody.append('SchemaName', (fd.get('SchemaName') || '').toString().trim());
+                formBody.append('DisplayName', (fd.get('DisplayName') || '').toString().trim());
+                formBody.append('ApplicationModule', (fd.get('ApplicationModule') || '').toString().trim());
+                formBody.append('Description', (fd.get('Description') || '').toString().trim());
+                formBody.append('CreatePhysicalSchema', document.getElementById('qsCreatePhysical')?.checked ? 'true' : 'false');
+
+                const btn = document.getElementById('btnQuickSchemaSubmit');
+                btn.disabled = true;
+                try {
+                    const resp = await fetch('/Wab/Schemas/Create', {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                            'X-Requested-With': 'XMLHttpRequest',
+                            'RequestVerificationToken': antiForgeryToken
+                        },
+                        body: formBody.toString()
+                    });
+                    const data = await resp.json().catch(() => ({}));
+                    if (!resp.ok) {
+                        errEl.textContent = data.error || 'Could not create schema.';
+                        errEl.classList.remove('d-none');
+                        return;
+                    }
+
+                    const created = data.schema;
+                    const schemaSelect = document.getElementById('newTblSchema');
+                    if (reopenNewTableAfterSchema && schemaSelect && created) {
+                        state.schemas.push(created);
+                        const opt = document.createElement('option');
+                        opt.value = created.id;
+                        opt.textContent = `${created.schemaName} (${created.displayName})`;
+                        opt.selected = true;
+                        schemaSelect.appendChild(opt);
+                        schemaSelect.value = created.id;
+
+                        e.target.reset();
+                        bootstrap.Modal.getOrCreateInstance(document.getElementById('quickCreateSchemaModal')).hide();
+                        reopenNewTableAfterSchema = false;
+                        showToast(data.message || `Created schema '${created.schemaName}'.`);
+                        setTimeout(() => bootstrap.Modal.getOrCreateInstance(document.getElementById('newTableModal')).show(), 150);
+                    } else if (created) {
+                        window.location.href = `/Wab/Designer?schemaId=${created.id}`;
+                    } else {
+                        window.location.reload();
+                    }
+                } finally {
+                    btn.disabled = false;
+                }
+            });
+
+            renderWorkspace();
+        })();
+    </script>
+}

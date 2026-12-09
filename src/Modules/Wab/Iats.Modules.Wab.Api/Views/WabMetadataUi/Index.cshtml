@@ -1,0 +1,444 @@
+@using Iats.Infrastructure.Common.Authorization
+@using Iats.Modules.Wab.Api.Models
+@using Iats.Modules.Wab.Application
+@model WabMetadataIndexViewModel
+@{
+    ViewData["Title"] = "WAB Metadata Schema";
+    var canProvision = User.IsInRole("Admin") || User.HasPermission(WabPermissions.ManageSettings);
+    var canManageSchemas = User.IsInRole("Admin") || User.HasPermission(WabPermissions.ManageSchemas);
+}
+
+@if (TempData["StatusMessage"] is string statusMsg)
+{
+    <div class="alert alert-success alert-dismissible fade show" role="alert">
+        <i class="bi bi-check-circle-fill me-2"></i>@statusMsg
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+    </div>
+}
+
+@if (TempData["ErrorMessage"] is string errorMsg)
+{
+    <div class="alert alert-danger alert-dismissible fade show" role="alert">
+        <i class="bi bi-exclamation-octagon-fill me-2"></i>@errorMsg
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+    </div>
+}
+
+@if (!Model.IsProvisioned)
+{
+    <div class="alert alert-warning d-flex align-items-center justify-content-between" role="alert">
+        <div>
+            <i class="bi bi-exclamation-triangle-fill me-2"></i>
+            <strong>WAB Metadata Schema (<code>@Model.SchemaName</code>) is not provisioned yet.</strong>
+            @if (!string.IsNullOrWhiteSpace(Model.LoadError))
+            {
+                <div class="small text-muted mt-1">@Model.LoadError</div>
+            }
+        </div>
+        @if (canProvision)
+        {
+            <form asp-controller="WabMetadataUi" asp-action="Provision" method="post" class="ms-3">
+                @Html.AntiForgeryToken()
+                <button type="submit" class="btn btn-primary btn-sm">
+                    <i class="bi bi-database-add me-1"></i> Provision Now
+                </button>
+            </form>
+        }
+    </div>
+}
+
+<div class="row g-3 mb-4">
+    <div class="col-sm-6 col-xl-3">
+        <div class="small-box text-bg-primary">
+            <div class="inner">
+                <h3><code>@Model.SchemaName</code></h3>
+                <p>Schema</p>
+            </div>
+            <i class="small-box-icon bi bi-database-lock"></i>
+        </div>
+    </div>
+    <div class="col-sm-6 col-xl-3">
+        <div class="small-box text-bg-info">
+            <div class="inner">
+                <h3>@Model.FoundationTables.Count</h3>
+                <p>Tables</p>
+            </div>
+            <i class="small-box-icon bi bi-table"></i>
+        </div>
+    </div>
+    <div class="col-sm-6 col-xl-3">
+        <div class="small-box text-bg-success">
+            <div class="inner">
+                <h3>@Model.Environments.Count</h3>
+                <p>Environments</p>
+            </div>
+            <i class="small-box-icon bi bi-layers"></i>
+        </div>
+    </div>
+    <div class="col-sm-6 col-xl-3">
+        <div class="small-box text-bg-secondary">
+            <div class="inner">
+                <h3>@Model.DataTypes.Count</h3>
+                <p>Data Types</p>
+            </div>
+            <i class="small-box-icon bi bi-braces"></i>
+        </div>
+    </div>
+</div>
+
+<div class="card mb-4">
+    <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+        <div>
+            <h3 class="card-title mb-0">
+                <i class="bi bi-folder2-open me-2"></i>Managed Schemas (<code>wab_schema_master</code>)
+            </h3>
+        </div>
+        @if (canManageSchemas && Model.IsProvisioned)
+        {
+            <button type="button" class="btn btn-primary btn-sm ms-auto" data-bs-toggle="modal" data-bs-target="#createSchemaModal">
+                <i class="bi bi-plus-lg me-1"></i> New Schema
+            </button>
+        }
+    </div>
+    <div class="card-body p-0">
+        <div class="table-responsive">
+            <table class="table table-striped table-hover mb-0">
+                <thead>
+                <tr>
+                    <th>Schema Name</th>
+                    <th>Display Name</th>
+                    <th>Application Module</th>
+                    <th>Connection</th>
+                    <th style="width: 110px">Tables</th>
+                    <th style="width: 110px">Status</th>
+                    <th style="width: 150px"></th>
+                </tr>
+                </thead>
+                <tbody>
+                @if (Model.Schemas.Count == 0)
+                {
+                    <tr>
+                        <td colspan="7" class="text-center text-muted py-4">
+                            No schemas registered yet. Click <strong>New Schema</strong> to create or register one.
+                        </td>
+                    </tr>
+                }
+                else
+                {
+                    @foreach (var s in Model.Schemas)
+                    {
+                        <tr>
+                            <td>
+                                <code>@s.SchemaName</code>
+                                @if (s.IsSystem)
+                                {
+                                    <span class="badge text-bg-secondary ms-1">System</span>
+                                }
+                            </td>
+                            <td><strong>@s.DisplayName</strong></td>
+                            <td>@s.ApplicationModule</td>
+                            <td>
+                                <span class="badge text-bg-primary me-1">@s.EnvironmentCode</span>
+                                <code class="small">@s.ConnectionName</code>
+                            </td>
+                            <td><span class="badge text-bg-light border">@s.TableCount tables</span></td>
+                            <td>
+                                <span class="badge @(s.IsActive ? "text-bg-success" : "text-bg-secondary")">@s.Status</span>
+                            </td>
+                            <td class="text-end">
+                                @if (!s.IsSystem)
+                                {
+                                    <a asp-controller="WabTableDesignerUi" asp-action="Index" asp-route-schemaId="@s.Id" class="btn btn-outline-primary btn-sm">
+                                        <i class="bi bi-table me-1"></i> Design Tables
+                                    </a>
+                                }
+                            </td>
+                        </tr>
+                    }
+                }
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<div class="card mb-4">
+    <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+        <div>
+            <h3 class="card-title mb-0">
+                <i class="bi bi-diagram-3 me-2"></i>Metadata Tables (<code>@Model.SchemaName</code>)
+            </h3>
+        </div>
+        @if (canProvision)
+        {
+            <form asp-controller="WabMetadataUi" asp-action="Provision" method="post" class="ms-auto">
+                @Html.AntiForgeryToken()
+                <button type="submit" class="btn btn-outline-primary btn-sm">
+                    <i class="bi bi-arrow-repeat me-1"></i> Verify &amp; Seed Schema
+                </button>
+            </form>
+        }
+    </div>
+    <div class="card-body p-0">
+        <div class="table-responsive">
+            <table class="table table-striped table-hover mb-0">
+                <thead>
+                <tr>
+                    <th style="width: 60px">#</th>
+                    <th>Schema</th>
+                    <th>Table Name</th>
+                    <th>Purpose</th>
+                    <th style="width: 130px">Managed Rows</th>
+                </tr>
+                </thead>
+                <tbody>
+                @if (Model.FoundationTables.Count == 0)
+                {
+                    <tr><td colspan="5" class="text-center text-muted py-4">No foundation tables loaded.</td></tr>
+                }
+                else
+                {
+                    @for (var i = 0; i < Model.FoundationTables.Count; i++)
+                    {
+                        var t = Model.FoundationTables[i];
+                        <tr>
+                            <td>@(i + 1)</td>
+                            <td><code>@t.SchemaName</code></td>
+                            <td><code>@t.TableName</code></td>
+                            <td>@t.Purpose</td>
+                            <td><span class="badge text-bg-light border">@t.RowCount rows</span></td>
+                        </tr>
+                    }
+                }
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+@* 
+<div class="card mb-4">
+    <div class="card-header">
+        <h3 class="card-title mb-0">
+            <i class="bi bi-layers me-2"></i>Environments (<code>wab_environment_master</code>)
+        </h3>
+    </div>
+    <div class="card-body p-0">
+        <div class="table-responsive">
+            <table class="table table-striped table-hover mb-0">
+                <thead>
+                <tr>
+                    <th style="width: 90px">Order</th>
+                    <th style="width: 110px">Code</th>
+                    <th>Name</th>
+           
+                    <th style="width: 180px">Approval By</th>
+                    <th style="width: 100px">Status</th>
+                </tr>
+                </thead>
+                <tbody>
+                @if (Model.Environments.Count == 0)
+                {
+                    <tr><td colspan="6" class="text-center text-muted py-4">No environments seeded.</td></tr>
+                }
+                else
+                {
+                    @foreach (var env in Model.Environments)
+                    {
+                        var envBadgeClass = env.Code switch
+                        {
+                            "DEV" => "text-bg-primary",
+                            "QA" => "text-bg-info",
+                            "UAT" => "text-bg-warning",
+                            "PROD" => "text-bg-danger",
+                            _ => "text-bg-secondary"
+                        };
+                        <tr>
+                            <td>@env.SortOrder</td>
+                            <td><span class="badge @envBadgeClass">@env.Code</span></td>
+                            <td><strong>@env.Name</strong></td>
+                            <td>
+                                @if (env.RequiresApproval)
+                                {
+                                    <span class="badge text-bg-danger">Mandatory DBA / Reviewer</span>
+                                }
+                                else
+                                {
+                                    <span class="badge text-bg-light border">Standard</span>
+                                }
+                            </td>
+                            <td>
+                                <span class="badge @(env.IsActive ? "text-bg-success" : "text-bg-secondary")">
+                                    @(env.IsActive ? "Active" : "Inactive")
+                                </span>
+                            </td>
+                        </tr>
+                    }
+                }
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div> *@
+
+<div class="card mb-4">
+    <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+        <h3 class="card-title mb-0">
+            Supported Data Types (<code>wab_data_type_master</code>)
+        </h3>
+        <form asp-controller="WabMetadataUi" asp-action="Index" method="get" class="d-flex align-items-center gap-2 ms-auto">
+            <select name="category" class="form-select form-select-sm" style="width: auto;">
+                <option value="">All Categories</option>
+                @foreach (var cat in Model.Categories)
+                {
+                    <option value="@cat" selected="@(string.Equals(Model.SelectedCategory, cat, StringComparison.OrdinalIgnoreCase))">@cat</option>
+                }
+            </select>
+            <button type="submit" class="btn btn-primary btn-sm">
+                <i class="bi bi-funnel"></i> Filter
+            </button>
+            @if (!string.IsNullOrWhiteSpace(Model.SelectedCategory))
+            {
+                <a asp-controller="WabMetadataUi" asp-action="Index" class="btn btn-outline-secondary btn-sm">Reset</a>
+            }
+        </form>
+    </div>
+    <div class="card-body p-0">
+        <div class="table-responsive">
+            <table class="table table-striped table-hover mb-0">
+                <thead>
+                <tr>
+                    <th style="width: 60px">#</th>
+                    <th>Type Name</th>
+                    <th>Category</th>
+                    <th>Length Rule</th>
+                    <th>Precision &amp; Scale Rules</th>
+                    <th>Identity Rule</th>
+                    <th>UI Hint</th>
+                </tr>
+                </thead>
+                <tbody>
+                @if (Model.DataTypes.Count == 0)
+                {
+                    <tr><td colspan="7" class="text-center text-muted py-4">No data types found.</td></tr>
+                }
+                else
+                {
+                    @foreach (var dt in Model.DataTypes)
+                    {
+                        <tr>
+                            <td>@dt.SortOrder</td>
+                            <td><code>@dt.TypeName</code></td>
+                            <td><span class="badge text-bg-light border">@dt.Category</span></td>
+                            <td>
+                                @if (dt.SupportsLength)
+                                {
+                                    <span class="badge text-bg-info">Supported</span>
+                                    <span class="small text-muted ms-1">default @dt.DefaultLength, max @dt.MaxLength</span>
+                                }
+                                else
+                                {
+                                    <span class="text-muted">—</span>
+                                }
+                            </td>
+                            <td>
+                                @if (dt.SupportsPrecision)
+                                {
+                                    <span class="badge text-bg-info">P/S</span>
+                                    <span class="small text-muted ms-1">default (@dt.DefaultPrecision, @dt.DefaultScale), max P @dt.MaxPrecision, S @dt.MinScale..@dt.MaxScale</span>
+                                }
+                                else
+                                {
+                                    <span class="text-muted">—</span>
+                                }
+                            </td>
+                            <td>
+                                @if (dt.SupportsIdentity)
+                                {
+                                    <span class="badge text-bg-success">@dt.AllowedIdentityModes</span>
+                                }
+                                else
+                                {
+                                    <span class="text-muted">Not Allowed</span>
+                                }
+                            </td>
+                            <td><code>@dt.UiInputHint</code></td>
+                        </tr>
+                    }
+                }
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+@if (canManageSchemas && Model.IsProvisioned)
+{
+    <div class="modal fade" id="createSchemaModal" tabindex="-1" aria-labelledby="createSchemaModalLabel" aria-hidden="true">
+        <div class="modal-dialog modal-lg">
+            <div class="modal-content">
+                <form asp-controller="WabMetadataUi" asp-action="CreateSchema" method="post">
+                    @Html.AntiForgeryToken()
+                    <div class="modal-header">
+                        <h5 class="modal-title" id="createSchemaModalLabel">
+                            <i class="bi bi-folder-plus me-2"></i>Create / Register PostgreSQL Schema
+                        </h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    </div>
+                    <div class="modal-body">
+                        <div class="row g-3">
+                            <div class="col-md-6">
+                                <label for="schemaConnId" class="form-label">Database Connection</label>
+                                <select id="schemaConnId" name="ConnectionId" class="form-select">
+                                    @if (Model.Connections.Count == 0)
+                                    {
+                                        <option value="">Default DEV Connection (auto-configured)</option>
+                                    }
+                                    else
+                                    {
+                                        @foreach (var c in Model.Connections)
+                                        {
+                                            <option value="@c.Id">@c.ConnectionName (@c.EnvironmentCode &mdash; @c.Host:@c.Port/@c.DatabaseName)</option>
+                                        }
+                                    }
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label for="schemaNameInput" class="form-label">Physical Schema Name <span class="text-danger">*</span></label>
+                                <input id="schemaNameInput" name="SchemaName" class="form-control font-monospace" placeholder="app_sales" maxlength="63" pattern="^[a-z][a-z0-9_]{0,62}$" required />
+                                <div class="form-text">Lowercase letters, digits, underscores (cannot start with <code>pg_</code> or be <code>wab_meta</code>).</div>
+                            </div>
+                            <div class="col-md-6">
+                                <label for="schemaDisplayName" class="form-label">Display Name <span class="text-danger">*</span></label>
+                                <input id="schemaDisplayName" name="DisplayName" class="form-control" placeholder="Sales &amp; Orders" maxlength="150" required />
+                            </div>
+                            <div class="col-md-6">
+                                <label for="schemaAppModule" class="form-label">Application Module <span class="text-danger">*</span></label>
+                                <input id="schemaAppModule" name="ApplicationModule" class="form-control" placeholder="Sales Application" maxlength="120" required />
+                            </div>
+                            <div class="col-12">
+                                <label for="schemaDesc" class="form-label">Description</label>
+                                <textarea id="schemaDesc" name="Description" class="form-control" rows="2" maxlength="1000" placeholder="Optional description of tables in this schema..."></textarea>
+                            </div>
+                            <div class="col-12">
+                                <div class="form-check">
+                                    <input id="schemaCreatePhysical" name="CreatePhysicalSchema" value="true" class="form-check-input" type="checkbox" checked />
+                                    <input name="CreatePhysicalSchema" type="hidden" value="false" />
+                                    <label class="form-check-label" for="schemaCreatePhysical">
+                                        Create physical schema in PostgreSQL (<code>CREATE SCHEMA IF NOT EXISTS</code>)
+                                    </label>
+                                    <div class="form-text">Safe for both new schemas and registering an existing PostgreSQL schema. Uncheck to register metadata only.</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                        <button type="submit" class="btn btn-primary">
+                            <i class="bi bi-check-lg me-1"></i> Create Schema
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+}

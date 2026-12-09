@@ -26,7 +26,8 @@ builder.Services
     .AddApplicationPart(typeof(Iats.Modules.Identity.Api.AssemblyMarker).Assembly)
     .AddApplicationPart(typeof(Iats.Modules.Reporting.Api.AssemblyMarker).Assembly)
     .AddApplicationPart(typeof(Iats.Modules.Notifications.Api.AssemblyMarker).Assembly)
-    .AddApplicationPart(typeof(Iats.Modules.Configuration.Api.AssemblyMarker).Assembly);
+    .AddApplicationPart(typeof(Iats.Modules.Configuration.Api.AssemblyMarker).Assembly)
+    .AddApplicationPart(typeof(Iats.Modules.Wab.Api.AssemblyMarker).Assembly);
 
 IModuleRegistrar[] modules =
 [
@@ -35,6 +36,7 @@ IModuleRegistrar[] modules =
     new ReportingModuleRegistrar(),
     new NotificationsModuleRegistrar(),
     new ConfigurationModuleRegistrar(),
+    new WabModuleRegistrar(),
 ];
 
 foreach (var module in modules)

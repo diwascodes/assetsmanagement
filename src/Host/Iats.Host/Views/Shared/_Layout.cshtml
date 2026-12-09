@@ -2,6 +2,7 @@
 @using Iats.Modules.Assets.Application
 @using Iats.Modules.Configuration.Application
 @using Iats.Modules.Identity.Application
+@using Iats.Modules.Wab.Application
 @inject IModuleService ModuleService
 @inject IRolePermissionService RolePermissionService
 @{
@@ -29,6 +30,7 @@
             {
                 "ASSETS", "ASSET", "CATALOG",
                 "CONFIGURATION", "CONFIG", "LOOKUP",
+                "WAB", "WAB_STUDIO", "WAB_META", "WAB_METADATA",
                 "IDENTITY", "ACCOUNT", "SECURITY", "ADMINISTRATION", "USER_MANAGEMENT"
             };
 
@@ -47,11 +49,16 @@
     var canViewAssets = isAuthenticated && User.HasPermission(AssetsPermissions.Read);
     var canAddAsset = isAuthenticated && (User.HasPermission(AssetsPermissions.Add) || User.HasPermission(AssetsPermissions.Write));
     var canViewLookup = isAuthenticated && User.HasPermission(ConfigurationPermissions.Read);
-    var canManageIdentity = isAuthenticated
-        ? (isAdmin || User.HasPermission(IdentityPermissions.ManageUsers) || !hasConfiguredPermissions)
-        : !hasConfiguredPermissions;
+    var canViewWab = true;// isAuthenticated && (isAdmin || User.HasPermission(WabPermissions.Read));
+    var canManageIdentity = true;
+    // isAuthenticated
+    //     ? (isAdmin || User.HasPermission(IdentityPermissions.ManageUsers) || !hasConfiguredPermissions)
+    //     : !hasConfiguredPermissions;
 
     var assetsOpen = string.Equals(controller, "AssetsUi", StringComparison.OrdinalIgnoreCase);
+    var wabOpen = string.Equals(controller, "WabMetadataUi", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(controller, "WabTableDesignerUi", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(controller, "WabTableFormDesignerUi", StringComparison.OrdinalIgnoreCase);
 
     var accessibleDynamicModules = dynamicModules
         .Select(m => new
@@ -176,7 +183,7 @@
                             </ul>
                         </li>
                     }
-
+@* 
                     @if (canViewLookup)
                     {
                         <li class="nav-header">CONFIGURATION</li>
@@ -186,9 +193,40 @@
                                 <p>Lookup Values</p>
                             </a>
                         </li>
+                    } *@
+
+                    @if (canViewWab)
+                    {
+                        <li class="nav-header">WAB STUDIO</li>
+                        <li class="nav-item @(wabOpen ? "menu-open" : "")">
+                            <a href="#" class="nav-link @(wabOpen ? "active" : "")">
+                                <i class="nav-icon bi bi-database-gear"></i>
+                                <p>WAB Studio <i class="nav-arrow bi bi-chevron-right"></i></p>
+                            </a>
+                            <ul class="nav nav-treeview">
+                                <li class="nav-item">
+                                    <a asp-controller="WabMetadataUi" asp-action="Index" class="nav-link @Active("WabMetadataUi", "Index")">
+                                        <i class="nav-icon bi bi-circle"></i>
+                                        <p>Metadata Schema</p>
+                                    </a>
+                                </li>
+                                <li class="nav-item">
+                                    <a asp-controller="WabTableDesignerUi" asp-action="Index" class="nav-link @Active("WabTableDesignerUi", "Index")">
+                                        <i class="nav-icon bi bi-circle"></i>
+                                        <p>Table Designer</p>
+                                    </a>
+                                </li>
+                                <li class="nav-item">
+                                    <a asp-controller="WabTableFormDesignerUi" asp-action="Index" class="nav-link @Active("WabTableFormDesignerUi", "Index")">
+                                        <i class="nav-icon bi bi-circle"></i>
+                                        <p>Table Form Designer</p>
+                                    </a>
+                                </li>
+                            </ul>
+                        </li>
                     }
 
-                    @if (accessibleDynamicModules.Count > 0)
+@*                     @if (accessibleDynamicModules.Count > 0)
                     {
                         <li class="nav-header">MODULES</li>
                         @foreach (var entry in accessibleDynamicModules)
@@ -229,10 +267,10 @@
                                 </li>
                             }
                         }
-                    }
+                    } *@
 
                     <li class="nav-header">ACCOUNT</li>
-                    @if (canManageIdentity)
+                 @*    @if (canManageIdentity)
                     {
                         <li class="nav-item">
                             <a asp-controller="Modules" asp-action="Index" class="nav-link @Active("Modules", "Index")">
@@ -252,7 +290,7 @@
                                 <p>Role Permissions</p>
                             </a>
                         </li>
-                    }
+                    } *@
                     @if (!isAuthenticated)
                     {
                         <li class="nav-item">

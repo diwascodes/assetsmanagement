@@ -1,0 +1,11 @@
+using Iats.Modules.Wab.Application;
+
+namespace Iats.Modules.Wab.Api.Models;
+
+public sealed record WabTableFormDesignerViewModel(
+    IReadOnlyList<WabTableSummaryDto> GeneratedTables,
+    WabTableDetailDto? ActiveTable,
+    IReadOnlyList<WabColumnDto> FormFields,
+    IReadOnlyDictionary<string, IReadOnlyList<WabReferenceSampleRowDto>> ForeignKeyLookups,
+    WabTableRecordsDto Records,
+    string? LoadError);
