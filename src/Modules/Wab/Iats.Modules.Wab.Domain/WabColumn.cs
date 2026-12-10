@@ -43,6 +43,9 @@ public sealed class WabColumn : AuditableEntity
     public string IdentityMode { get; private set; } = WabIdentityModes.None;
     public bool InGrid { get; private set; } = true;
     public bool InForm { get; private set; } = true;
+    public bool IsFilterable { get; private set; }
+    public bool IsSortable { get; private set; }
+    public bool IsEncrypted { get; private set; }
     public bool IsActive { get; private set; } = true;
     public string? CreatedBy { get; private set; }
     public string? UpdatedBy { get; private set; }
@@ -72,6 +75,9 @@ public sealed class WabColumn : AuditableEntity
         bool inGrid = true,
         bool inForm = true,
         bool isActive = true,
+        bool isFilterable = false,
+        bool isSortable = false,
+        bool isEncrypted = false,
         string? createdBy = null)
     {
         if (tableId == Guid.Empty)
@@ -97,6 +103,9 @@ public sealed class WabColumn : AuditableEntity
             inGrid,
             inForm,
             isActive,
+            isFilterable,
+            isSortable,
+            isEncrypted,
             createdBy);
         CreatedBy = string.IsNullOrWhiteSpace(createdBy) ? null : createdBy.Trim();
     }
@@ -120,6 +129,9 @@ public sealed class WabColumn : AuditableEntity
         bool inGrid,
         bool inForm,
         bool isActive,
+        bool isFilterable = false,
+        bool isSortable = false,
+        bool isEncrypted = false,
         string? updatedBy = null)
     {
         if (dataTypeId == Guid.Empty)
@@ -163,6 +175,9 @@ public sealed class WabColumn : AuditableEntity
         IdentityMode = normalizedIdentity;
         InGrid = inGrid;
         InForm = inForm;
+        IsFilterable = isFilterable;
+        IsSortable = isSortable;
+        IsEncrypted = isEncrypted;
         IsActive = isActive;
         UpdatedBy = string.IsNullOrWhiteSpace(updatedBy) ? null : updatedBy.Trim();
         UpdatedAt = DateTimeOffset.UtcNow;

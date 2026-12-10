@@ -99,6 +99,18 @@ namespace Iats.Modules.Wab.Infrastructure.Migrations
                         .HasDefaultValue(true)
                         .HasColumnName("is_active");
 
+                    b.Property<bool>("IsEncrypted")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_encrypted");
+
+                    b.Property<bool>("IsFilterable")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_filterable");
+
                     b.Property<bool>("IsForeignKey")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
@@ -116,6 +128,12 @@ namespace Iats.Modules.Wab.Infrastructure.Migrations
                         .HasColumnType("boolean")
                         .HasDefaultValue(false)
                         .HasColumnName("is_primary_key");
+
+                    b.Property<bool>("IsSortable")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_sortable");
 
                     b.Property<bool>("IsUnique")
                         .ValueGeneratedOnAdd()

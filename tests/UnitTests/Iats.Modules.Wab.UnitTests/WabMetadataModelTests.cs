@@ -39,6 +39,11 @@ public class WabMetadataModelTests
             "wab_column_master",
             "wab_data_type_master"
         ]);
+
+        var colEntity = model.FindEntityType(typeof(WabColumn))!;
+        colEntity.FindProperty(nameof(WabColumn.IsFilterable))!.GetColumnName().Should().Be("is_filterable");
+        colEntity.FindProperty(nameof(WabColumn.IsSortable))!.GetColumnName().Should().Be("is_sortable");
+        colEntity.FindProperty(nameof(WabColumn.IsEncrypted))!.GetColumnName().Should().Be("is_encrypted");
     }
 
     [Fact]

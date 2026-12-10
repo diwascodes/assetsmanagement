@@ -388,4 +388,65 @@ public class WabTableDesignerTests
         var notFoundResult = await controller.GetTableDetail(Guid.NewGuid(), CancellationToken.None);
         notFoundResult.Should().BeOfType<NotFoundObjectResult>();
     }
+
+    [Fact]
+    public async Task SaveDraftAsync_PersistsDisplayNameAndFilteringSortingEncryptionFlags()
+    {
+        var env = WabSeedCatalog.GetEnvironments().Single(e => e.Code == "DEV");
+        var conn = new WabDatabaseConnection(env.Id, "pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
+        var schema = new WabSchema(conn.Id, "app_assets", "Assets", "Assets App");
+        typeof(WabSchema).GetProperty(nameof(WabSchema.Connection))!.SetValue(schema, conn);
+        typeof(WabDatabaseConnection).GetProperty(nameof(WabDatabaseConnection.Environment))!.SetValue(conn, env);
+
+        var table = new WabTable(schema.Id, "tbl_laptop", "Laptop", "Assets App");
+        typeof(WabTable).GetProperty(nameof(WabTable.Schema))!.SetValue(table, schema);
+
+        var dataTypes = WabSeedCatalog.GetDataTypes();
+        var repo = new Mock<IWabTableDesignerRepository>();
+        var executor = new Mock<IPhysicalSchemaExecutor>();
+
+        repo.Setup(r => r.GetTableForUpdateAsync(table.Id, It.IsAny<CancellationToken>())).ReturnsAsync(table);
+        repo.Setup(r => r.GetSchemaWithConnectionAsync(schema.Id, It.IsAny<CancellationToken>())).ReturnsAsync(schema);
+        repo.Setup(r => r.TableExistsAsync(schema.Id, "tbl_laptop", table.Id, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        repo.Setup(r => r.GetDataTypesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(dataTypes);
+        repo.Setup(r => r.ReplaceColumnsAsync(table, It.IsAny<IReadOnlyList<WabColumn>>(), It.IsAny<CancellationToken>()))
+            .Callback<WabTable, IReadOnlyList<WabColumn>, CancellationToken>((t, cols, _) =>
+            {
+                t.Columns.Clear();
+                foreach (var c in cols) t.Columns.Add(c);
+            })
+            .Returns(Task.CompletedTask);
+        repo.Setup(r => r.GetTableDetailAsync(table.Id, It.IsAny<CancellationToken>())).ReturnsAsync(table);
+
+        var sut = new WabTableDesignerService(repo.Object, executor.Object);
+
+        var request = new SaveWabTableDraftRequest(
+            schema.Id,
+            "tbl_laptop",
+            "Laptop",
+            "Assets App",
+            "Transactional",
+            "Draft",
+            "Laptop inventory",
+            AuditEnabled: true,
+            [
+                new SaveWabColumnRequest(null, "id", "Primary ID", null, "BIGINT", null, null, null, true, false, null, false, true, null, "ALWAYS", true, false, true),
+                new SaveWabColumnRequest(null, "serial_no", "Serial Number", null, "VARCHAR", 100, null, null, false, false, null, false, true, null, "NONE", true, true, true, IsFilterable: true, IsSortable: true, IsEncrypted: true)
+            ]);
+
+        var result = await sut.SaveDraftAsync(table.Id, request, updatedBy: "admin");
+
+        result.IsSuccess.Should().BeTrue();
+        var serialCol = result.Value.Columns.Single(c => c.ColumnName == "serial_no");
+        serialCol.DisplayName.Should().Be("Serial Number");
+        serialCol.IsFilterable.Should().BeTrue();
+        serialCol.IsSortable.Should().BeTrue();
+        serialCol.IsEncrypted.Should().BeTrue();
+
+        var idCol = result.Value.Columns.Single(c => c.ColumnName == "id");
+        idCol.DisplayName.Should().Be("Primary ID");
+        idCol.IsFilterable.Should().BeFalse();
+        idCol.IsSortable.Should().BeFalse();
+        idCol.IsEncrypted.Should().BeFalse();
+    }
 }

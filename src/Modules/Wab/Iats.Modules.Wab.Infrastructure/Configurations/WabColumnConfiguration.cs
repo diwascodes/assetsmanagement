@@ -124,6 +124,24 @@ public sealed class WabColumnConfiguration : IEntityTypeConfiguration<WabColumn>
             .HasDefaultValue(true)
             .IsRequired();
 
+        builder.Property(c => c.IsFilterable)
+            .HasColumnName("is_filterable")
+            .HasColumnType("boolean")
+            .HasDefaultValue(false)
+            .IsRequired();
+
+        builder.Property(c => c.IsSortable)
+            .HasColumnName("is_sortable")
+            .HasColumnType("boolean")
+            .HasDefaultValue(false)
+            .IsRequired();
+
+        builder.Property(c => c.IsEncrypted)
+            .HasColumnName("is_encrypted")
+            .HasColumnType("boolean")
+            .HasDefaultValue(false)
+            .IsRequired();
+
         builder.Property(c => c.IsActive)
             .HasColumnName("is_active")
             .HasColumnType("boolean")

@@ -349,6 +349,9 @@ public sealed class WabTableDesignerService(
                 inGrid: c.InGrid,
                 inForm: c.InForm,
                 isActive: c.IsActive,
+                isFilterable: c.IsFilterable,
+                isSortable: c.IsSortable,
+                isEncrypted: c.IsEncrypted,
                 createdBy: updatedBy));
         }
 
@@ -589,7 +592,10 @@ public sealed class WabTableDesignerService(
                 c.IdentityMode,
                 c.InGrid,
                 c.InForm,
-                c.IsActive);
+                c.IsActive,
+                c.IsFilterable,
+                c.IsSortable,
+                c.IsEncrypted);
         }).ToList();
 
         var validationInput = orderedCols.Select(c =>

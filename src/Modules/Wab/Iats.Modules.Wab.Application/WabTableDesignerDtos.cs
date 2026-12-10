@@ -35,7 +35,10 @@ public sealed record WabColumnDto(
     string IdentityMode,
     bool InGrid,
     bool InForm,
-    bool IsActive);
+    bool IsActive,
+    bool IsFilterable = false,
+    bool IsSortable = false,
+    bool IsEncrypted = false);
 
 public sealed record WabTableDetailDto(
     Guid Id,
@@ -98,7 +101,10 @@ public sealed record SaveWabColumnRequest(
     string IdentityMode,
     bool InGrid,
     bool InForm,
-    bool IsActive);
+    bool IsActive,
+    bool IsFilterable = false,
+    bool IsSortable = false,
+    bool IsEncrypted = false);
 
 public sealed record SaveWabTableDraftRequest(
     Guid SchemaId,
