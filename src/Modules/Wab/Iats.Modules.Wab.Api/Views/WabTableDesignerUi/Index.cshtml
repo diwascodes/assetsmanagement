@@ -11,7 +11,6 @@
     var canDesign = User.IsInRole("Admin") || User.HasPermission(WabPermissions.DesignTables);
     var canExecute = User.IsInRole("Admin") || User.HasPermission(WabPermissions.ExecuteDdl);
     var canManualSql = User.IsInRole("Admin") || User.HasPermission(WabPermissions.ManualEditSql);
-    var canManageSchemas = User.IsInRole("Admin") || User.HasPermission(WabPermissions.ManageSchemas);
 
     var jsonOpts = new JsonSerializerOptions(JsonSerializerDefaults.Web);
     var initialDataJson = JsonSerializer.Serialize(new
@@ -22,6 +21,7 @@
         dataTypes = Model.DataTypes,
         referenceTables = Model.ReferenceTables,
         activeTab = Model.ActiveTab,
+        activeCategory = Model.ActiveCategory,
         canDesign,
         canExecute,
         canManualSql
@@ -94,51 +94,46 @@
 
 <div id="designerToastArea"></div>
 
-@if (Model.Schemas.Count == 0)
-{
-    <div class="alert alert-warning d-flex flex-wrap align-items-center justify-content-between gap-2" role="alert">
-        <div>
-            <i class="bi bi-exclamation-triangle-fill me-2"></i>
-            <strong>No application schemas exist yet.</strong> Create or register a schema before designing tables.
-        </div>
-        <div class="d-flex align-items-center gap-2 ms-auto">
-            @if (canManageSchemas)
-            {
-                <button type="button" id="btnCreateSchemaFromBanner" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#quickCreateSchemaModal">
-                    <i class="bi bi-folder-plus me-1"></i> Create Schema Here
-                </button>
-            }
-            <a asp-controller="WabMetadataUi" asp-action="Index" class="btn btn-outline-primary btn-sm">
-                <i class="bi bi-gear me-1"></i> Go to Metadata Schema
-            </a>
-        </div>
-    </div>
-}
+<!-- Top-level Table Category Tabs: Main Tables vs Lookup Tables -->
+<ul class="nav nav-pills mb-3" id="tableCategoryTabs" role="tablist">
+    <li class="nav-item" role="presentation">
+        <button class="nav-link @(Model.ActiveCategory == "main" ? "active" : "")" data-category="main" type="button">
+            <i class="bi bi-table me-1"></i> Main Tables
+            <span id="catCountMain" class="badge text-bg-secondary ms-1">@Model.Tables.Count(t => !t.IsLookup)</span>
+        </button>
+    </li>
+    <li class="nav-item" role="presentation">
+        <button class="nav-link @(Model.ActiveCategory == "lookup" ? "active" : "")" data-category="lookup" type="button">
+            <i class="bi bi-list-ul me-1"></i> Lookup Tables
+            <span id="catCountLookup" class="badge text-bg-secondary ms-1">@Model.Tables.Count(t => t.IsLookup)</span>
+        </button>
+    </li>
+</ul>
 
-@if (Model.ActiveTable is null)
-{
-    <div class="card">
-        <div class="card-body text-center py-5">
-            <i class="bi bi-table fs-1 text-muted d-block mb-2"></i>
-            <h4>No Tables in WAB Table Designer</h4>
-            <p class="text-muted mb-3">Create your first draft table definition to design columns, foreign key relationships, live PostgreSQL DDL, and WAB UI previews.</p>
-            @if (canDesign && Model.Schemas.Count > 0)
-            {
-                <button type="button" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#newTableModal">
-                    <i class="bi bi-plus-lg me-1"></i> Create First Table
-                </button>
-            }
-        </div>
+<div id="emptyTableCard" class="card @(Model.ActiveTable is not null ? "d-none" : "")">
+    <div class="card-body text-center py-5">
+        <i class="bi bi-table fs-1 text-muted d-block mb-2"></i>
+        <h4 id="emptyTableTitle">@(Model.ActiveCategory == "lookup" ? "No Lookup Tables in WAB Table Designer" : "No Main Tables in WAB Table Designer")</h4>
+        <p id="emptyTableDesc" class="text-muted mb-3">Create your first draft table definition in the <code>public</code> schema to design columns, properties, and live PostgreSQL DDL.</p>
+        @if (canDesign)
+        {
+            <button type="button" id="btnCreateFirstTable" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#newTableModal">
+                <i class="bi bi-plus-lg me-1"></i> Create New Table
+            </button>
+        }
     </div>
-}
-else
-{
+</div>
+
+<div id="activeDesignerShell" class="@(Model.ActiveTable is null ? "d-none" : "")">
     <!-- Page Header Actions -->
     <div class="d-flex flex-wrap align-items-start justify-content-between gap-2 mb-3">
         <div>
-            <h4 id="headerTableName" class="mb-0 font-monospace">@Model.ActiveTable.SchemaName.@Model.ActiveTable.TableName</h4>
+            <h4 id="headerTableName" class="mb-0 font-monospace">@(Model.ActiveTable is not null ? $"{Model.ActiveTable.SchemaName}.{Model.ActiveTable.TableName}" : "")</h4>
             <div id="headerTableSubtitle" class="small text-muted">
-                @Model.ActiveTable.DisplayName &bull; @(string.IsNullOrWhiteSpace(Model.ActiveTable.Description) ? "No description" : Model.ActiveTable.Description)
+                @if (Model.ActiveTable is not null)
+                {
+                    @Model.ActiveTable.DisplayName <text>&bull;</text> @(string.IsNullOrWhiteSpace(Model.ActiveTable.Description) ? "No description" : Model.ActiveTable.Description)
+                }
             </div>
         </div>
         <div class="d-flex flex-wrap align-items-center gap-2">
@@ -148,12 +143,6 @@ else
                     <i class="bi bi-save me-1"></i> Save Draft
                 </button>
             }
-         @*    <button type="button" id="btnValidate" class="btn btn-outline-secondary btn-sm">
-                <i class="bi bi-check2-circle me-1"></i> Validate
-            </button>
-            <a asp-controller="WabTableDesignerUi" asp-action="ExportSql" asp-route-tableId="@Model.ActiveTable.Id" class="btn btn-outline-secondary btn-sm">
-                <i class="bi bi-download me-1"></i> Export .sql
-            </a> *@
             @if (canExecute)
             {
                 <button type="button" id="btnOpenExecuteDdl" class="btn btn-success btn-sm">
@@ -167,7 +156,7 @@ else
     <ul class="nav nav-tabs mb-3" id="designerTabs" role="tablist">
         <li class="nav-item" role="presentation">
             <button class="nav-link" data-tab="columns" type="button">
-                General &amp; Columns <span id="tabCountColumns" class="badge text-bg-primary ms-1">@Model.ActiveTable.Columns.Count</span>
+                General &amp; Columns <span id="tabCountColumns" class="badge text-bg-primary ms-1">@(Model.ActiveTable?.Columns.Count ?? 0)</span>
             </button>
         </li>
         <li class="nav-item" role="presentation">
@@ -181,10 +170,10 @@ else
     </ul>
 
     <div id="designerWorkspace"></div>
-}
+</div>
 
 <!-- Modal: New Draft Table -->
-@if (canDesign && Model.Schemas.Count > 0)
+@if (canDesign)
 {
     <div class="modal fade" id="newTableModal" tabindex="-1" aria-labelledby="newTableModalLabel" aria-hidden="true">
         <div class="modal-dialog modal-lg">
@@ -209,24 +198,16 @@ else
                                 <input id="newTblDisplayName" name="displayName" class="form-control" placeholder="Sales Orders" maxlength="150" required />
                             </div>
                             <div class="col-12">
-                                <div class="d-flex align-items-center justify-content-between">
-                                    <label for="newTblSchema" class="form-label mb-1">Schema <span class="text-danger">*</span></label>
-                                    @if (canManageSchemas)
-                                    {
-                                        <button type="button" id="btnOpenQuickSchemaFromTable" class="btn btn-link btn-sm p-0 text-decoration-none">
-                                            <i class="bi bi-plus-circle me-1"></i>New Schema
-                                        </button>
-                                    }
+                                <div class="form-check">
+                                    <input id="newTblIsLookup" name="isLookup" class="form-check-input" type="checkbox" />
+                                    <label class="form-check-label fw-semibold" for="newTblIsLookup">
+                                        Is Lookup Table
+                                    </label>
+                                    <div class="form-text">Check this for a Lookup table; leave unchecked for a Main table.</div>
                                 </div>
-                                <select id="newTblSchema" name="schemaId" class="form-select" required>
-                                    @foreach (var s in Model.Schemas)
-                                    {
-                                        <option value="@s.Id" selected="@(Model.FilterSchemaId == s.Id || Model.ActiveTable?.SchemaId == s.Id)">@s.SchemaName (@s.DisplayName)</option>
-                                    }
-                                </select>
                             </div>
                             <div class="col-12">
-                                <label for="newTblDesc" class="form-label">Business Description</label>
+                                <label for="newTblDesc" class="form-label">Description</label>
                                 <textarea id="newTblDesc" name="description" class="form-control" rows="3" maxlength="1000" placeholder="Describe the business purpose of this table..."></textarea>
                             </div>
                         </div>
@@ -281,7 +262,7 @@ else
 
                         <div class="col-12">
                             <hr class="my-1" />
-                            <h6 class="mb-2"><i class="bi bi-sliders me-1"></i>WAB UI &amp; Security Options</h6>
+                           @*  <h6 class="mb-2"><i class="bi bi-sliders me-1"></i>WAB UI &amp; Security Options</h6> *@
                             <div class="d-flex flex-wrap gap-4">
                                 <div class="form-check form-switch">
                                     <input id="cpFilterable" class="form-check-input" type="checkbox" />
@@ -342,6 +323,19 @@ else
                         <div class="col-12">
                             <label for="cpFkRef" class="form-label">Foreign Key Reference Expression</label>
                             <input id="cpFkRef" class="form-control font-monospace" placeholder="e.g. app_sales.customers(customer_id) ON DELETE RESTRICT ON UPDATE CASCADE" maxlength="200" />
+                        </div>
+                        <div class="col-md-6">
+                            <label for="cpCascadeParentCol" class="form-label">Cascade Parent Field (This Table)</label>
+                            <select id="cpCascadeParentCol" class="form-select">
+                                <option value="">— None (Independent Dropdown) —</option>
+                            </select>
+                            <div class="form-text">Optional: filter this dropdown based on another FK field on this table.</div>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="cpCascadeFilterCol" class="form-label">Target Filter Column (On Target Table)</label>
+                            <input id="cpCascadeFilterCol" list="cpCascadeFilterOptions" class="form-control font-monospace" placeholder="e.g. location_id" maxlength="63" disabled />
+                            <datalist id="cpCascadeFilterOptions"></datalist>
+                            <div class="form-text">Column in the target table matching the selected parent field's key.</div>
                         </div>
                         <div class="col-12 d-none" id="cpFkPreviewContainer">
                             <div class="small fw-semibold text-muted mb-1">Sample Lookup Data from Target Table</div>
@@ -405,6 +399,19 @@ else
                             </select>
                         </div>
                     </div>
+                    <div class="row g-2 mt-2">
+                        <div class="col-md-6">
+                            <label for="fkCascadeParentCol" class="form-label">Cascade Parent Field (Optional)</label>
+                            <select id="fkCascadeParentCol" class="form-select">
+                                <option value="">— None —</option>
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="fkCascadeFilterCol" class="form-label">Target Filter Column</label>
+                            <input id="fkCascadeFilterCol" list="fkCascadeFilterOptions" class="form-control font-monospace" placeholder="e.g. location_id" maxlength="63" disabled />
+                            <datalist id="fkCascadeFilterOptions"></datalist>
+                        </div>
+                    </div>
                     <div class="form-check mt-3">
                         <input id="fkShowInForm" class="form-check-input" type="checkbox" checked />
                         <label class="form-check-label" for="fkShowInForm">Include lookup dropdown in WAB Form (<code>In Form</code>)</label>
@@ -434,78 +441,6 @@ else
         </div>
     </div>
 </div>
-
-<!-- Modal: Quick Create / Register Schema -->
-@if (canManageSchemas)
-{
-    <div class="modal fade" id="quickCreateSchemaModal" tabindex="-1" aria-labelledby="quickCreateSchemaModalLabel" aria-hidden="true">
-        <div class="modal-dialog modal-lg">
-            <div class="modal-content">
-                <form id="quickCreateSchemaForm">
-                    <div class="modal-header">
-                        <h5 class="modal-title" id="quickCreateSchemaModalLabel">
-                            <i class="bi bi-folder-plus me-2"></i>Create / Register PostgreSQL Schema
-                        </h5>
-                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-                    </div>
-                    <div class="modal-body">
-                        <div id="quickSchemaError" class="alert alert-danger d-none" role="alert"></div>
-                        <div class="row g-3">
-                            <div class="col-md-6">
-                                <label for="qsConnId" class="form-label">Database Connection</label>
-                                <select id="qsConnId" name="ConnectionId" class="form-select">
-                                    @if (Model.Connections.Count == 0)
-                                    {
-                                        <option value="">Default DEV Connection (auto-configured)</option>
-                                    }
-                                    else
-                                    {
-                                        @foreach (var c in Model.Connections)
-                                        {
-                                            <option value="@c.Id">@c.ConnectionName (@c.EnvironmentCode &mdash; @c.Host:@c.Port/@c.DatabaseName)</option>
-                                        }
-                                    }
-                                </select>
-                            </div>
-                            <div class="col-md-6">
-                                <label for="qsSchemaName" class="form-label">Physical Schema Name <span class="text-danger">*</span></label>
-                                <input id="qsSchemaName" name="SchemaName" class="form-control font-monospace" placeholder="app_sales" maxlength="63" pattern="^[a-z][a-z0-9_]{0,62}$" required />
-                                <div class="form-text">Lowercase letters, digits, underscores (not <code>pg_*</code> or <code>wab_meta</code>).</div>
-                            </div>
-                            <div class="col-md-6">
-                                <label for="qsDisplayName" class="form-label">Display Name <span class="text-danger">*</span></label>
-                                <input id="qsDisplayName" name="DisplayName" class="form-control" placeholder="Sales &amp; Orders" maxlength="150" required />
-                            </div>
-                            <div class="col-md-6">
-                                <label for="qsAppModule" class="form-label">Application Module <span class="text-danger">*</span></label>
-                                <input id="qsAppModule" name="ApplicationModule" class="form-control" placeholder="Sales Application" maxlength="120" required />
-                            </div>
-                            <div class="col-12">
-                                <label for="qsDesc" class="form-label">Description</label>
-                                <textarea id="qsDesc" name="Description" class="form-control" rows="2" maxlength="1000" placeholder="Optional description..."></textarea>
-                            </div>
-                            <div class="col-12">
-                                <div class="form-check">
-                                    <input id="qsCreatePhysical" name="CreatePhysicalSchema" class="form-check-input" type="checkbox" checked />
-                                    <label class="form-check-label" for="qsCreatePhysical">
-                                        Create physical schema in PostgreSQL (<code>CREATE SCHEMA IF NOT EXISTS</code>)
-                                    </label>
-                                    <div class="form-text">Safe for both new schemas and registering an existing PostgreSQL schema. Uncheck to register metadata only.</div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="modal-footer">
-                        <button type="button" id="btnCancelQuickSchema" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
-                        <button type="submit" id="btnQuickSchemaSubmit" class="btn btn-primary">
-                            <i class="bi bi-check-lg me-1"></i> Create Schema
-                        </button>
-                    </div>
-                </form>
-            </div>
-        </div>
-    </div>
-}
 
 <!-- Modal: Execute DDL Confirmation -->
 <div class="modal fade" id="executeDdlModal" tabindex="-1" aria-hidden="true">
@@ -549,6 +484,7 @@ else
                 dataTypes: BOOT.dataTypes || [],
                 referenceTables: BOOT.referenceTables || [],
                 activeTab: BOOT.activeTab === 'relationships' || BOOT.activeTab === 'sql' ? BOOT.activeTab : 'columns',
+                categoryTab: BOOT.activeCategory === 'lookup' ? 'lookup' : 'main',
                 tableSearch: '',
                 canDesign: !!BOOT.canDesign,
                 canExecute: !!BOOT.canExecute,
@@ -556,6 +492,11 @@ else
                 manualSqlMode: false,
                 manualSqlDraft: null,
                 dirty: false
+            };
+
+            const getDefaultPublicSchemaId = () => {
+                const pub = state.schemas.find(s => (s.schemaName || '').toLowerCase() === 'public');
+                return pub ? pub.id : (state.schemas[0]?.id || null);
             };
 
             const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (s) => ({
@@ -687,7 +628,10 @@ else
                 t.columns.forEach((c, idx) => {
                     if (c.isActive === false) return;
                     if (c.isForeignKey && c.fkReference) {
-                        list.push({ name: `fk_${t.tableName}_${c.columnName}`, type: 'FOREIGN KEY', cols: c.columnName, details: `REFERENCES ${c.fkReference}`, colIndex: idx });
+                        const cascadeNote = c.parentColumnName && c.cascadeFilterColumn
+                            ? ` [Cascade: ${c.parentColumnName} -> ${c.cascadeFilterColumn}]`
+                            : '';
+                        list.push({ name: `fk_${t.tableName}_${c.columnName}`, type: 'FOREIGN KEY', cols: c.columnName, details: `REFERENCES ${c.fkReference}${cascadeNote}`, colIndex: idx });
                     }
                     if (c.isUnique && !c.isPrimaryKey) {
                         list.push({ name: `uq_${t.tableName}_${c.columnName}`, type: 'UNIQUE', cols: c.columnName, details: 'Unique column constraint', colIndex: idx });
@@ -731,9 +675,14 @@ else
                     entry.displayName = t.displayName;
                     entry.applicationModule = t.applicationModule;
                     entry.tableType = t.tableType;
+                    entry.isLookup = !!t.isLookup;
                     entry.status = t.status;
                     entry.columnCount = t.columns.length;
                 }
+                const mainCountEl = document.getElementById('catCountMain');
+                const lookupCountEl = document.getElementById('catCountLookup');
+                if (mainCountEl) mainCountEl.textContent = state.tables.filter(x => !x.isLookup).length;
+                if (lookupCountEl) lookupCountEl.textContent = state.tables.filter(x => !!x.isLookup).length;
                 const row = document.querySelector(`#tablesListBody tr[data-table-id="${t.id}"]`);
                 if (row) {
                     row.querySelector('.tbl-row-name').textContent = t.tableName;
@@ -762,7 +711,34 @@ else
             };
 
             const renderWorkspace = () => {
-                if (!state.table) return;
+                document.querySelectorAll('#tableCategoryTabs [data-category]').forEach(btn => {
+                    btn.classList.toggle('active', btn.dataset.category === state.categoryTab);
+                });
+                const mainCountEl = document.getElementById('catCountMain');
+                const lookupCountEl = document.getElementById('catCountLookup');
+                if (mainCountEl) mainCountEl.textContent = state.tables.filter(x => !x.isLookup).length;
+                if (lookupCountEl) lookupCountEl.textContent = state.tables.filter(x => !!x.isLookup).length;
+
+                const emptyCard = document.getElementById('emptyTableCard');
+                const activeShell = document.getElementById('activeDesignerShell');
+                if (!state.table) {
+                    if (emptyCard) {
+                        emptyCard.classList.remove('d-none');
+                        const isLookupCat = state.categoryTab === 'lookup';
+                        const titleEl = document.getElementById('emptyTableTitle');
+                        const descEl = document.getElementById('emptyTableDesc');
+                        if (titleEl) titleEl.textContent = isLookupCat ? 'No Lookup Tables in WAB Table Designer' : 'No Main Tables in WAB Table Designer';
+                        if (descEl) descEl.innerHTML = isLookupCat
+                            ? 'Create a Lookup table definition in the <code>public</code> schema to design its columns, properties, and live PostgreSQL DDL.'
+                            : 'Create your first Main table definition in the <code>public</code> schema to design columns, properties, and live PostgreSQL DDL.';
+                    }
+                    if (activeShell) activeShell.classList.add('d-none');
+                    return;
+                }
+
+                if (emptyCard) emptyCard.classList.add('d-none');
+                if (activeShell) activeShell.classList.remove('d-none');
+
                 const t = state.table;
                 if (state.activeTab === 'general') state.activeTab = 'columns';
                 const validation = validateTable(t);
@@ -792,8 +768,10 @@ else
             };
 
             const renderTablesRowsHtml = (t) => {
+                const wantLookup = state.categoryTab === 'lookup';
                 const q = (state.tableSearch || '').trim().toLowerCase();
                 const filtered = state.tables.filter(item => {
+                    if (!!item.isLookup !== wantLookup) return false;
                     if (!q) return true;
                     return (item.tableName || '').toLowerCase().includes(q)
                         || (item.displayName || '').toLowerCase().includes(q)
@@ -827,13 +805,16 @@ else
             const renderGeneralAndColumnsTab = (t, validation, ddl) => {
                 const isDraft = t.status === 'Draft';
                 const canEdit = state.canDesign;
-                const canCreateTable = canEdit && state.schemas.length > 0;
+                const canCreateTable = canEdit;
+                const wantLookup = state.categoryTab === 'lookup';
+                const categoryTablesCount = state.tables.filter(x => !!x.isLookup === wantLookup).length;
+                const categoryTitle = wantLookup ? 'Lookup Tables' : 'Main Tables';
                 return `
                     <div class="row g-3 mb-3 align-items-stretch">
                         <div class="col-lg-5">
                             <div class="card h-100">
                                 <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
-                                    <h5 class="card-title mb-0">Tables (${state.tables.length})</h5>
+                                    <h5 class="card-title mb-0">${categoryTitle} (${categoryTablesCount})</h5>
                                     <div class="d-flex align-items-center gap-2 ms-auto">
                                         <input type="search" id="tblSearchFilter" class="form-control form-control-sm" style="width: 145px;" placeholder="Filter tables..." value="${esc(state.tableSearch)}" />
                                         ${canCreateTable ? `<button type="button" class="btn btn-primary btn-sm text-nowrap" data-bs-toggle="modal" data-bs-target="#newTableModal"><i class="bi bi-plus-lg me-1"></i>New Table</button>` : ''}
@@ -902,10 +883,14 @@ else
                                             <label class="form-label form-label-sm mb-1">Business Description</label>
                                             <textarea id="genDescription" class="form-control form-control-sm" rows="2" ${canEdit ? '' : 'disabled'}>${esc(t.description || '')}</textarea>
                                         </div>
-                                        <div class="col-12 pt-1">
+                                        <div class="col-12 pt-1 d-flex flex-wrap gap-4">
                                             <div class="form-check form-switch mb-0">
                                                 <input id="genAuditEnabled" class="form-check-input" type="checkbox" ${t.auditEnabled ? 'checked' : ''} ${canEdit ? '' : 'disabled'} />
                                                 <label class="form-check-label small" for="genAuditEnabled">Enable structural &amp; record audit tracking</label>
+                                            </div>
+                                            <div class="form-check form-switch mb-0">
+                                                <input id="genIsLookup" class="form-check-input" type="checkbox" ${t.isLookup ? 'checked' : ''} ${canEdit ? '' : 'disabled'} />
+                                                <label class="form-check-label small" for="genIsLookup">Is Lookup Table</label>
                                             </div>
                                         </div>
                                     </div>
@@ -970,6 +955,7 @@ else
                                                                 <span class="badge ${col.isPrimaryKey ? 'text-bg-warning' : 'text-bg-light border'}">PK</span>
                                                             </label>
                                                             ${col.isForeignKey ? `<span class="badge text-bg-info ms-1" title="${esc(col.fkReference || '')}">FK</span>` : ''}
+                                                            ${col.isForeignKey && col.parentColumnName ? `<span class="badge text-bg-secondary ms-1" title="Cascades from ${esc(col.parentColumnName)} (${esc(col.cascadeFilterColumn || '')})">Cascade</span>` : ''}
                                                         </td>
                                                         <td class="text-center">
                                                             <input type="checkbox" class="form-check-input chk-col-null" ${col.isNullable ? 'checked' : ''} ${canEdit && !col.isPrimaryKey ? '' : 'disabled'} />
@@ -1119,6 +1105,7 @@ else
                         return;
                     }
                     state.table = data.activeTable;
+                    state.categoryTab = data.activeTable.isLookup ? 'lookup' : 'main';
                     state.referenceTables = data.referenceTables || [];
                     state.manualSqlMode = false;
                     state.manualSqlDraft = null;
@@ -1187,6 +1174,10 @@ else
                     t.auditEnabled = e.target.checked;
                     markDirtyAndRefresh();
                 });
+                document.getElementById('genIsLookup')?.addEventListener('change', (e) => {
+                    t.isLookup = e.target.checked;
+                    markDirtyAndRefresh();
+                });
 
                 bindColumnEvents();
             };
@@ -1210,6 +1201,8 @@ else
                         isPrimaryKey: false,
                         isForeignKey: false,
                         fkReference: '',
+                        parentColumnName: null,
+                        cascadeFilterColumn: null,
                         isNullable: true,
                         isUnique: false,
                         defaultValue: '',
@@ -1321,6 +1314,8 @@ else
                         if (!col) return;
                         col.isForeignKey = false;
                         col.fkReference = '';
+                        col.parentColumnName = null;
+                        col.cascadeFilterColumn = null;
                         state.dirty = true;
                         renderWorkspace();
                     });
@@ -1384,6 +1379,60 @@ else
                 return `${qualifiedTable}(${targetCol}) ON DELETE ${onDelete} ON UPDATE ${onUpdate}`;
             };
 
+            const populateCascadeParentSelect = (selectEl, excludeColName, selectedParent) => {
+                if (!selectEl || !state.table) return;
+                const fkCols = state.table.columns.filter(c =>
+                    c.isActive !== false &&
+                    c.isForeignKey &&
+                    c.columnName !== excludeColName);
+
+                let html = '<option value="">— None (Independent Dropdown) —</option>';
+                fkCols.forEach(c => {
+                    html += `<option value="${esc(c.columnName)}" ${c.columnName === selectedParent ? 'selected' : ''}>${esc(c.displayName || c.columnName)} (${esc(c.columnName)})</option>`;
+                });
+                selectEl.innerHTML = html;
+                if (selectedParent) selectEl.value = selectedParent;
+            };
+
+            const loadCascadeFilterCandidates = async (targetQualifiedTable, parentColName, filterInputEl, datalistEl, autoFillSuggested) => {
+                if (!filterInputEl || !datalistEl) return;
+                datalistEl.innerHTML = '';
+
+                if (!parentColName) {
+                    filterInputEl.value = '';
+                    filterInputEl.disabled = true;
+                    return;
+                }
+
+                filterInputEl.disabled = false;
+                if (!targetQualifiedTable || !targetQualifiedTable.includes('.')) return;
+
+                const [targetSchema, targetTable] = targetQualifiedTable.split('.', 2);
+                const parentCol = state.table?.columns.find(c => c.columnName === parentColName);
+                const params = new URLSearchParams({
+                    targetSchema,
+                    targetTable,
+                    parentFkReference: parentCol?.fkReference || '',
+                    tableId: state.table?.id || ''
+                });
+
+                try {
+                    const resp = await fetch(`/Wab/Designer/CascadeFilterCandidates?${params.toString()}`);
+                    if (!resp.ok) return;
+                    const candidates = await resp.json();
+                    datalistEl.innerHTML = candidates.map(c =>
+                        `<option value="${esc(c.columnName)}">${c.isSuggested ? `${esc(c.columnName)} (Suggested)` : esc(c.columnName)}</option>`
+                    ).join('');
+
+                    if (autoFillSuggested && !filterInputEl.value.trim()) {
+                        const suggested = candidates.find(c => c.isSuggested);
+                        if (suggested) filterInputEl.value = suggested.columnName;
+                    }
+                } catch {
+                    // Keep manual entry available offline
+                }
+            };
+
             const openColumnPropsModal = (idx) => {
                 const col = state.table.columns[idx];
                 const meta = getTypeMeta(col.dataTypeName);
@@ -1420,6 +1469,13 @@ else
                     fkTableSel.value = '';
                     populateTargetColumnSelect(fkTableSel, fkColSel, '', '');
                 }
+
+                const cpCascadeParentEl = document.getElementById('cpCascadeParentCol');
+                const cpCascadeFilterEl = document.getElementById('cpCascadeFilterCol');
+                const cpCascadeListEl = document.getElementById('cpCascadeFilterOptions');
+                populateCascadeParentSelect(cpCascadeParentEl, col.columnName, col.parentColumnName || '');
+                cpCascadeFilterEl.value = col.cascadeFilterColumn || '';
+                loadCascadeFilterCandidates(fkTableSel.value, cpCascadeParentEl.value, cpCascadeFilterEl, cpCascadeListEl, false);
 
                 loadCpFkPreview(fkTableSel.value, fkColSel.value);
                 bootstrap.Modal.getOrCreateInstance(document.getElementById('colPropsModal')).show();
@@ -1466,6 +1522,9 @@ else
             const cpFkColEl = document.getElementById('cpFkColumn');
             const cpOnDelEl = document.getElementById('cpOnDelete');
             const cpOnUpdEl = document.getElementById('cpOnUpdate');
+            const cpCascadeParentEl = document.getElementById('cpCascadeParentCol');
+            const cpCascadeFilterEl = document.getElementById('cpCascadeFilterCol');
+            const cpCascadeListEl = document.getElementById('cpCascadeFilterOptions');
             const syncCpFkExpr = () => {
                 const tbl = cpFkTableEl.value;
                 const col = cpFkColEl.value;
@@ -1477,10 +1536,15 @@ else
             cpFkTableEl?.addEventListener('change', () => {
                 populateTargetColumnSelect(cpFkTableEl, cpFkColEl, cpFkTableEl.value, '');
                 syncCpFkExpr();
+                loadCascadeFilterCandidates(cpFkTableEl.value, cpCascadeParentEl.value, cpCascadeFilterEl, cpCascadeListEl, true);
             });
             cpFkColEl?.addEventListener('change', syncCpFkExpr);
             cpOnDelEl?.addEventListener('change', syncCpFkExpr);
             cpOnUpdEl?.addEventListener('change', syncCpFkExpr);
+            cpCascadeParentEl?.addEventListener('change', () => {
+                cpCascadeFilterEl.value = '';
+                loadCascadeFilterCandidates(cpFkTableEl.value, cpCascadeParentEl.value, cpCascadeFilterEl, cpCascadeListEl, true);
+            });
 
             document.getElementById('colPropsForm')?.addEventListener('submit', (e) => {
                 e.preventDefault();
@@ -1497,6 +1561,15 @@ else
                 col.isEncrypted = document.getElementById('cpEncrypted').checked;
                 col.fkReference = document.getElementById('cpFkRef').value.trim();
                 col.isForeignKey = !!col.fkReference;
+                const parentColVal = cpCascadeParentEl.value.trim();
+                const filterColVal = cpCascadeFilterEl.value.trim();
+                if (col.isForeignKey && parentColVal && filterColVal) {
+                    col.parentColumnName = parentColVal;
+                    col.cascadeFilterColumn = filterColVal;
+                } else {
+                    col.parentColumnName = null;
+                    col.cascadeFilterColumn = null;
+                }
                 col.description = document.getElementById('cpDescription').value.trim();
                 state.dirty = true;
 
@@ -1519,13 +1592,42 @@ else
                 tgtTblSel.innerHTML = buildReferenceTableOptionsHtml(false);
 
                 populateTargetColumnSelect(tgtTblSel, tgtColSel, tgtTblSel.value, '');
+                const fkCascadeParentEl = document.getElementById('fkCascadeParentCol');
+                const fkCascadeFilterEl = document.getElementById('fkCascadeFilterCol');
+                const fkCascadeListEl = document.getElementById('fkCascadeFilterOptions');
+                populateCascadeParentSelect(fkCascadeParentEl, srcSel.value, '');
+                fkCascadeFilterEl.value = '';
+                loadCascadeFilterCandidates(tgtTblSel.value, fkCascadeParentEl.value, fkCascadeFilterEl, fkCascadeListEl, true);
                 bootstrap.Modal.getOrCreateInstance(document.getElementById('addFkModal')).show();
             };
+
+            document.getElementById('fkSourceCol')?.addEventListener('change', (e) => {
+                const fkCascadeParentEl = document.getElementById('fkCascadeParentCol');
+                const fkCascadeFilterEl = document.getElementById('fkCascadeFilterCol');
+                const fkCascadeListEl = document.getElementById('fkCascadeFilterOptions');
+                populateCascadeParentSelect(fkCascadeParentEl, e.target.value, '');
+                fkCascadeFilterEl.value = '';
+                loadCascadeFilterCandidates(document.getElementById('fkTargetTable').value, fkCascadeParentEl.value, fkCascadeFilterEl, fkCascadeListEl, true);
+            });
 
             document.getElementById('fkTargetTable')?.addEventListener('change', () => {
                 const tgtTblSel = document.getElementById('fkTargetTable');
                 const tgtColSel = document.getElementById('fkTargetCol');
                 populateTargetColumnSelect(tgtTblSel, tgtColSel, tgtTblSel.value, '');
+                const fkCascadeParentEl = document.getElementById('fkCascadeParentCol');
+                const fkCascadeFilterEl = document.getElementById('fkCascadeFilterCol');
+                const fkCascadeListEl = document.getElementById('fkCascadeFilterOptions');
+                fkCascadeFilterEl.value = '';
+                loadCascadeFilterCandidates(tgtTblSel.value, fkCascadeParentEl.value, fkCascadeFilterEl, fkCascadeListEl, true);
+            });
+
+            document.getElementById('fkCascadeParentCol')?.addEventListener('change', () => {
+                const tgtTblSel = document.getElementById('fkTargetTable');
+                const fkCascadeParentEl = document.getElementById('fkCascadeParentCol');
+                const fkCascadeFilterEl = document.getElementById('fkCascadeFilterCol');
+                const fkCascadeListEl = document.getElementById('fkCascadeFilterOptions');
+                fkCascadeFilterEl.value = '';
+                loadCascadeFilterCandidates(tgtTblSel.value, fkCascadeParentEl.value, fkCascadeFilterEl, fkCascadeListEl, true);
             });
 
             document.getElementById('addFkForm')?.addEventListener('submit', (e) => {
@@ -1539,6 +1641,8 @@ else
                 const onDel = document.getElementById('fkOnDelete').value;
                 const onUpd = document.getElementById('fkOnUpdate').value;
                 const showInForm = document.getElementById('fkShowInForm').checked;
+                const cascadeParent = document.getElementById('fkCascadeParentCol').value.trim();
+                const cascadeFilter = document.getElementById('fkCascadeFilterCol').value.trim();
 
                 const col = state.table.columns.find(c => c.columnName === srcColName);
                 if (!col || !tgtTable || !tgtCol) {
@@ -1547,8 +1651,16 @@ else
                     return;
                 }
 
+                if (cascadeParent && !cascadeFilter) {
+                    errEl.textContent = 'Specify the Target Filter Column when a Cascade Parent Field is selected.';
+                    errEl.classList.remove('d-none');
+                    return;
+                }
+
                 col.isForeignKey = true;
                 col.fkReference = buildFkRefExpr(tgtTable, tgtCol, onDel, onUpd);
+                col.parentColumnName = cascadeParent || null;
+                col.cascadeFilterColumn = cascadeParent ? cascadeFilter : null;
                 if (showInForm) col.inForm = true;
                 state.dirty = true;
 
@@ -1650,7 +1762,7 @@ else
                 if (!state.table) return false;
                 const t = state.table;
                 const payload = {
-                    schemaId: t.schemaId,
+                    schemaId: t.schemaId || getDefaultPublicSchemaId(),
                     tableName: t.tableName,
                     displayName: t.displayName,
                     applicationModule: t.applicationModule,
@@ -1658,6 +1770,7 @@ else
                     status: t.status,
                     description: t.description,
                     auditEnabled: !!t.auditEnabled,
+                    isLookup: !!t.isLookup,
                     columns: t.columns.map(c => ({
                         id: c.id || null,
                         columnName: c.columnName,
@@ -1670,6 +1783,8 @@ else
                         isPrimaryKey: !!c.isPrimaryKey,
                         isForeignKey: !!c.isForeignKey,
                         fkReference: c.fkReference || null,
+                        parentColumnName: c.parentColumnName || null,
+                        cascadeFilterColumn: c.cascadeFilterColumn || null,
                         isNullable: !!c.isNullable,
                         isUnique: !!c.isUnique,
                         defaultValue: c.defaultValue || null,
@@ -1699,6 +1814,7 @@ else
                 }
 
                 state.table = data;
+                state.categoryTab = data.isLookup ? 'lookup' : 'main';
                 state.dirty = false;
                 syncTableSummaryRow(data);
                 showToast(`Saved draft metadata for ${data.schemaName}.${data.tableName}.`);
@@ -1751,11 +1867,53 @@ else
                 }
             });
 
+            document.querySelectorAll('#tableCategoryTabs [data-category]').forEach(btn => {
+                btn.addEventListener('click', async () => {
+                    const cat = btn.dataset.category === 'lookup' ? 'lookup' : 'main';
+                    if (cat === state.categoryTab) return;
+                    if (state.dirty && state.table && !confirm('You have unsaved changes on the current table. Discard them and switch tabs?')) {
+                        return;
+                    }
+                    state.categoryTab = cat;
+                    state.dirty = false;
+                    state.manualSqlMode = false;
+                    state.manualSqlDraft = null;
+
+                    const wantLookup = cat === 'lookup';
+                    const firstMatch = state.tables.find(item => !!item.isLookup === wantLookup);
+                    if (firstMatch) {
+                        try {
+                            const resp = await fetch(`/Wab/Designer/${encodeURIComponent(firstMatch.id)}/Detail`);
+                            const data = await resp.json().catch(() => ({}));
+                            if (resp.ok && data.activeTable) {
+                                state.table = data.activeTable;
+                                state.referenceTables = data.referenceTables || [];
+                                window.history.replaceState(null, '', `/Wab/Designer?tableId=${encodeURIComponent(firstMatch.id)}`);
+                                renderWorkspace();
+                                return;
+                            }
+                        } catch {
+                            showToast('Failed to load table details.', 'error');
+                        }
+                    }
+
+                    state.table = null;
+                    window.history.replaceState(null, '', `/Wab/Designer?category=${cat}`);
+                    renderWorkspace();
+                });
+            });
+
             document.querySelectorAll('#designerTabs [data-tab]').forEach(btn => {
                 btn.addEventListener('click', () => {
                     state.activeTab = btn.dataset.tab;
                     renderWorkspace();
                 });
+            });
+
+            document.getElementById('newTableModal')?.addEventListener('show.bs.modal', () => {
+                const chk = document.getElementById('newTblIsLookup');
+                if (chk) chk.checked = state.categoryTab === 'lookup';
+                document.getElementById('newTableError')?.classList.add('d-none');
             });
 
             document.getElementById('btnSaveDraft')?.addEventListener('click', saveDraft);
@@ -1776,11 +1934,12 @@ else
 
                 const fd = new FormData(e.target);
                 const payload = {
-                    schemaId: fd.get('schemaId'),
+                    schemaId: getDefaultPublicSchemaId(),
                     tableName: (fd.get('tableName') || '').toString().trim(),
                     displayName: (fd.get('displayName') || '').toString().trim(),
                     description: (fd.get('description') || '').toString().trim(),
-                    auditEnabled: true
+                    auditEnabled: true,
+                    isLookup: !!document.getElementById('newTblIsLookup')?.checked
                 };
 
                 const btn = document.getElementById('btnCreateTableSubmit');
@@ -1801,91 +1960,6 @@ else
                         return;
                     }
                     window.location.href = `/Wab/Designer?tableId=${data.id}`;
-                } finally {
-                    btn.disabled = false;
-                }
-            });
-
-            let reopenNewTableAfterSchema = false;
-
-            document.getElementById('btnOpenQuickSchemaFromTable')?.addEventListener('click', () => {
-                reopenNewTableAfterSchema = true;
-                const newTblEl = document.getElementById('newTableModal');
-                const quickEl = document.getElementById('quickCreateSchemaModal');
-                if (!quickEl) return;
-                if (newTblEl) bootstrap.Modal.getOrCreateInstance(newTblEl).hide();
-                document.getElementById('quickSchemaError')?.classList.add('d-none');
-                bootstrap.Modal.getOrCreateInstance(quickEl).show();
-            });
-
-            document.getElementById('btnCreateSchemaFromBanner')?.addEventListener('click', () => {
-                reopenNewTableAfterSchema = false;
-                document.getElementById('quickSchemaError')?.classList.add('d-none');
-            });
-
-            document.getElementById('btnCancelQuickSchema')?.addEventListener('click', () => {
-                if (reopenNewTableAfterSchema) {
-                    const newTblEl = document.getElementById('newTableModal');
-                    if (newTblEl) setTimeout(() => bootstrap.Modal.getOrCreateInstance(newTblEl).show(), 150);
-                    reopenNewTableAfterSchema = false;
-                }
-            });
-
-            document.getElementById('quickCreateSchemaForm')?.addEventListener('submit', async (e) => {
-                e.preventDefault();
-                const errEl = document.getElementById('quickSchemaError');
-                errEl.classList.add('d-none');
-
-                const fd = new FormData(e.target);
-                const formBody = new URLSearchParams();
-                const connId = (fd.get('ConnectionId') || '').toString().trim();
-                if (connId) formBody.append('ConnectionId', connId);
-                formBody.append('SchemaName', (fd.get('SchemaName') || '').toString().trim());
-                formBody.append('DisplayName', (fd.get('DisplayName') || '').toString().trim());
-                formBody.append('ApplicationModule', (fd.get('ApplicationModule') || '').toString().trim());
-                formBody.append('Description', (fd.get('Description') || '').toString().trim());
-                formBody.append('CreatePhysicalSchema', document.getElementById('qsCreatePhysical')?.checked ? 'true' : 'false');
-
-                const btn = document.getElementById('btnQuickSchemaSubmit');
-                btn.disabled = true;
-                try {
-                    const resp = await fetch('/Wab/Schemas/Create', {
-                        method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-                            'X-Requested-With': 'XMLHttpRequest',
-                            'RequestVerificationToken': antiForgeryToken
-                        },
-                        body: formBody.toString()
-                    });
-                    const data = await resp.json().catch(() => ({}));
-                    if (!resp.ok) {
-                        errEl.textContent = data.error || 'Could not create schema.';
-                        errEl.classList.remove('d-none');
-                        return;
-                    }
-
-                    const created = data.schema;
-                    const schemaSelect = document.getElementById('newTblSchema');
-                    if (reopenNewTableAfterSchema && schemaSelect && created) {
-                        state.schemas.push(created);
-                        const opt = document.createElement('option');
-                        opt.value = created.id;
-                        opt.textContent = `${created.schemaName} (${created.displayName})`;
-                        opt.selected = true;
-                        schemaSelect.appendChild(opt);
-                        schemaSelect.value = created.id;
-
-                        e.target.reset();
-                        bootstrap.Modal.getOrCreateInstance(document.getElementById('quickCreateSchemaModal')).hide();
-                        reopenNewTableAfterSchema = false;
-                        showToast(data.message || `Created schema '${created.schemaName}'.`);
-                        setTimeout(() => bootstrap.Modal.getOrCreateInstance(document.getElementById('newTableModal')).show(), 150);
-                    } else if (created) {
-                        window.location.href = `/Wab/Designer?schemaId=${created.id}`;
-                    } else {
-                        window.location.reload();
-                    }
                 } finally {
                     btn.disabled = false;
                 }

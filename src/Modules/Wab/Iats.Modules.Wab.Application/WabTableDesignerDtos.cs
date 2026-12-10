@@ -13,7 +13,8 @@ public sealed record WabTableSummaryDto(
     string Status,
     string Version,
     int ColumnCount,
-    DateTimeOffset UpdatedOrCreatedAt);
+    DateTimeOffset UpdatedOrCreatedAt,
+    bool IsLookup = false);
 
 public sealed record WabColumnDto(
     Guid Id,
@@ -38,7 +39,9 @@ public sealed record WabColumnDto(
     bool IsActive,
     bool IsFilterable = false,
     bool IsSortable = false,
-    bool IsEncrypted = false);
+    bool IsEncrypted = false,
+    string? ParentColumnName = null,
+    string? CascadeFilterColumn = null);
 
 public sealed record WabTableDetailDto(
     Guid Id,
@@ -58,7 +61,8 @@ public sealed record WabTableDetailDto(
     bool IsActive,
     DateTimeOffset UpdatedOrCreatedAt,
     IReadOnlyList<WabColumnDto> Columns,
-    WabValidationResultDto Validation);
+    WabValidationResultDto Validation,
+    bool IsLookup = false);
 
 public sealed record WabReferenceColumnOptionDto(
     string ColumnName,
@@ -75,13 +79,14 @@ public sealed record WabReferenceTableOptionDto(
     IReadOnlyList<WabReferenceColumnOptionDto> TargetColumns);
 
 public sealed record CreateWabTableRequest(
-    Guid SchemaId,
+    Guid? SchemaId,
     string TableName,
     string DisplayName,
     string? ApplicationModule = null,
     string? TableType = "Transactional",
     string? Description = null,
-    bool AuditEnabled = true);
+    bool AuditEnabled = true,
+    bool IsLookup = false);
 
 public sealed record SaveWabColumnRequest(
     Guid? Id,
@@ -104,10 +109,12 @@ public sealed record SaveWabColumnRequest(
     bool IsActive,
     bool IsFilterable = false,
     bool IsSortable = false,
-    bool IsEncrypted = false);
+    bool IsEncrypted = false,
+    string? ParentColumnName = null,
+    string? CascadeFilterColumn = null);
 
 public sealed record SaveWabTableDraftRequest(
-    Guid SchemaId,
+    Guid? SchemaId,
     string TableName,
     string DisplayName,
     string? ApplicationModule,
@@ -115,7 +122,8 @@ public sealed record SaveWabTableDraftRequest(
     string Status,
     string? Description,
     bool AuditEnabled,
-    IReadOnlyList<SaveWabColumnRequest> Columns);
+    IReadOnlyList<SaveWabColumnRequest> Columns,
+    bool IsLookup = false);
 
 public sealed record WabValidationResultDto(
     bool IsValid,
@@ -137,7 +145,21 @@ public sealed record WabReferenceSampleRowDto(
     string KeyValue,
     string DisplayLabel);
 
+public sealed record WabCascadeColumnCandidateDto(
+    string ColumnName,
+    bool IsSuggested);
+
+public sealed record WabPhysicalForeignKeyDto(
+    string ColumnName,
+    string ReferencedSchema,
+    string ReferencedTable,
+    string ReferencedColumn);
+
 public sealed record SaveWabTableRecordRequest(
+    IReadOnlyDictionary<string, string?> Values);
+
+public sealed record UpdateWabTableRecordRequest(
+    string KeyValue,
     IReadOnlyDictionary<string, string?> Values);
 
 public sealed record WabTableRecordsDto(

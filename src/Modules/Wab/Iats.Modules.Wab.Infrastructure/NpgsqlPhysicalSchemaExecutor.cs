@@ -90,6 +90,7 @@ public sealed class NpgsqlPhysicalSchemaExecutor(IConfiguration configuration)
             await using var tx = await conn.BeginTransactionAsync(cancellationToken);
 
             if (!string.IsNullOrWhiteSpace(ensureSchemaName)
+                && !string.Equals(ensureSchemaName.Trim(), "public", StringComparison.OrdinalIgnoreCase)
                 && WabIdentifierRules.IsValidSchemaName(ensureSchemaName, out _))
             {
                 var quotedSchema = $"\"{ensureSchemaName.Trim().Replace("\"", "\"\"")}\"";
@@ -190,11 +191,30 @@ public sealed class NpgsqlPhysicalSchemaExecutor(IConfiguration configuration)
         }
     }
 
-    public async Task<IReadOnlyList<WabReferenceSampleRowDto>> GetReferenceSampleRowsAsync(
+    public Task<IReadOnlyList<WabReferenceSampleRowDto>> GetReferenceSampleRowsAsync(
         string schemaName,
         string tableName,
         string keyColumnName,
         int limit = 25,
+        WabDatabaseConnection? connection = null,
+        CancellationToken cancellationToken = default) =>
+        GetFilteredReferenceRowsAsync(
+            schemaName,
+            tableName,
+            keyColumnName,
+            filterColumnName: null,
+            filterValue: null,
+            limit,
+            connection,
+            cancellationToken);
+
+    public async Task<IReadOnlyList<WabReferenceSampleRowDto>> GetFilteredReferenceRowsAsync(
+        string schemaName,
+        string tableName,
+        string keyColumnName,
+        string? filterColumnName,
+        string? filterValue,
+        int limit = 200,
         WabDatabaseConnection? connection = null,
         CancellationToken cancellationToken = default)
     {
@@ -203,6 +223,15 @@ public sealed class NpgsqlPhysicalSchemaExecutor(IConfiguration configuration)
             !WabIdentifierRules.IsValidIdentifier(keyColumnName, "Column name", out _))
         {
             return [];
+        }
+
+        var hasFilter = !string.IsNullOrWhiteSpace(filterColumnName);
+        if (hasFilter)
+        {
+            if (!WabIdentifierRules.IsValidIdentifier(filterColumnName!, "Filter column name", out _))
+                return [];
+            if (string.IsNullOrWhiteSpace(filterValue))
+                return [];
         }
 
         var connectionString = connection is not null
@@ -215,14 +244,15 @@ public sealed class NpgsqlPhysicalSchemaExecutor(IConfiguration configuration)
         var safeSchema = schemaName.Trim();
         var safeTable = tableName.Trim();
         var safeKeyCol = keyColumnName.Trim();
-        var safeLimit = Math.Clamp(limit, 1, 50);
+        var safeFilterCol = hasFilter ? filterColumnName!.Trim() : null;
+        var safeLimit = Math.Clamp(limit, 1, 500);
 
         try
         {
             await using var conn = new NpgsqlConnection(connectionString);
             await conn.OpenAsync(cancellationToken);
 
-            // Verify table + key column exist and pick a friendly display column if available.
+            // Verify table + key column (+ optional filter column) exist and pick a friendly display column if available.
             const string colSql = """
                 SELECT a.attname
                 FROM pg_catalog.pg_attribute a
@@ -249,26 +279,45 @@ public sealed class NpgsqlPhysicalSchemaExecutor(IConfiguration configuration)
             if (!cols.Contains(safeKeyCol, StringComparer.Ordinal))
                 return [];
 
+            string? matchedFilterCol = null;
+            if (hasFilter)
+            {
+                matchedFilterCol = cols.FirstOrDefault(c => string.Equals(c, safeFilterCol, StringComparison.OrdinalIgnoreCase));
+                if (matchedFilterCol is null)
+                    return [];
+            }
+
             string? labelCol = cols.FirstOrDefault(c =>
                 !string.Equals(c, safeKeyCol, StringComparison.Ordinal) &&
+                !string.Equals(c, matchedFilterCol, StringComparison.Ordinal) &&
                 (c.Contains("name", StringComparison.OrdinalIgnoreCase) ||
                  c.Contains("title", StringComparison.OrdinalIgnoreCase) ||
                  c.Contains("label", StringComparison.OrdinalIgnoreCase) ||
                  c.Contains("code", StringComparison.OrdinalIgnoreCase) ||
                  c.Contains("email", StringComparison.OrdinalIgnoreCase) ||
                  c.Contains("description", StringComparison.OrdinalIgnoreCase)))
+                ?? cols.FirstOrDefault(c =>
+                    !string.Equals(c, safeKeyCol, StringComparison.Ordinal) &&
+                    !string.Equals(c, matchedFilterCol, StringComparison.Ordinal))
                 ?? cols.FirstOrDefault(c => !string.Equals(c, safeKeyCol, StringComparison.Ordinal));
 
             var quotedSchema = WabPostgreSqlDdlGenerator.QuoteIdent(safeSchema);
             var quotedTable = WabPostgreSqlDdlGenerator.QuoteIdent(safeTable);
             var quotedKey = WabPostgreSqlDdlGenerator.QuoteIdent(safeKeyCol);
 
+            var whereClause = matchedFilterCol is not null
+                ? $" WHERE {WabPostgreSqlDdlGenerator.QuoteIdent(matchedFilterCol)}::text = @filterVal"
+                : string.Empty;
+
             var selectSql = labelCol is not null
-                ? $"SELECT {quotedKey}::text, COALESCE({WabPostgreSqlDdlGenerator.QuoteIdent(labelCol)}::text, '') FROM {quotedSchema}.{quotedTable} ORDER BY {quotedKey} LIMIT {safeLimit};"
-                : $"SELECT {quotedKey}::text, '' FROM {quotedSchema}.{quotedTable} ORDER BY {quotedKey} LIMIT {safeLimit};";
+                ? $"SELECT {quotedKey}::text, COALESCE({WabPostgreSqlDdlGenerator.QuoteIdent(labelCol)}::text, '') FROM {quotedSchema}.{quotedTable}{whereClause} ORDER BY {quotedKey} LIMIT {safeLimit};"
+                : $"SELECT {quotedKey}::text, '' FROM {quotedSchema}.{quotedTable}{whereClause} ORDER BY {quotedKey} LIMIT {safeLimit};";
 
             var rows = new List<WabReferenceSampleRowDto>();
             await using var dataCmd = new NpgsqlCommand(selectSql, conn);
+            if (matchedFilterCol is not null)
+                dataCmd.Parameters.AddWithValue("filterVal", filterValue!.Trim());
+
             await using var dataRdr = await dataCmd.ExecuteReaderAsync(cancellationToken);
             while (await dataRdr.ReadAsync(cancellationToken))
             {
@@ -279,6 +328,123 @@ public sealed class NpgsqlPhysicalSchemaExecutor(IConfiguration configuration)
             }
 
             return rows;
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
+    public async Task<bool?> HasMatchingReferenceRowAsync(
+        string schemaName,
+        string tableName,
+        string keyColumnName,
+        string keyValue,
+        string filterColumnName,
+        string filterValue,
+        WabDatabaseConnection? connection = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (!WabIdentifierRules.IsValidSchemaName(schemaName, out _) ||
+            !WabIdentifierRules.IsValidIdentifier(tableName, "Table name", out _) ||
+            !WabIdentifierRules.IsValidIdentifier(keyColumnName, "Column name", out _) ||
+            !WabIdentifierRules.IsValidIdentifier(filterColumnName, "Filter column name", out _))
+        {
+            return null;
+        }
+
+        var connectionString = connection is not null
+            ? ResolveConnectionString(connection)
+            : configuration.GetConnectionString("Default");
+
+        if (string.IsNullOrWhiteSpace(connectionString))
+            return null;
+
+        try
+        {
+            await using var conn = new NpgsqlConnection(connectionString);
+            await conn.OpenAsync(cancellationToken);
+
+            var quotedSchema = WabPostgreSqlDdlGenerator.QuoteIdent(schemaName.Trim());
+            var quotedTable = WabPostgreSqlDdlGenerator.QuoteIdent(tableName.Trim());
+            var quotedKey = WabPostgreSqlDdlGenerator.QuoteIdent(keyColumnName.Trim());
+            var quotedFilter = WabPostgreSqlDdlGenerator.QuoteIdent(filterColumnName.Trim());
+
+            var sql = $"SELECT 1 FROM {quotedSchema}.{quotedTable} WHERE {quotedKey}::text = @keyVal AND {quotedFilter}::text = @filterVal LIMIT 1;";
+            await using var cmd = new NpgsqlCommand(sql, conn);
+            cmd.Parameters.AddWithValue("keyVal", keyValue.Trim());
+            cmd.Parameters.AddWithValue("filterVal", filterValue.Trim());
+
+            var scalar = await cmd.ExecuteScalarAsync(cancellationToken);
+            return scalar is not null && scalar != DBNull.Value;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public async Task<IReadOnlyList<WabPhysicalForeignKeyDto>> GetPhysicalForeignKeyLinksAsync(
+        string schemaName,
+        string tableName,
+        WabDatabaseConnection? connection = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (!WabIdentifierRules.IsValidSchemaName(schemaName, out _) ||
+            !WabIdentifierRules.IsValidIdentifier(tableName, "Table name", out _))
+        {
+            return [];
+        }
+
+        var connectionString = connection is not null
+            ? ResolveConnectionString(connection)
+            : configuration.GetConnectionString("Default");
+
+        if (string.IsNullOrWhiteSpace(connectionString))
+            return [];
+
+        const string sql = """
+            SELECT
+                src_a.attname AS column_name,
+                ref_n.nspname AS referenced_schema,
+                ref_c.relname AS referenced_table,
+                ref_a.attname AS referenced_column
+            FROM pg_catalog.pg_constraint con
+            JOIN pg_catalog.pg_class src_c ON src_c.oid = con.conrelid
+            JOIN pg_catalog.pg_namespace src_n ON src_n.oid = src_c.relnamespace
+            JOIN pg_catalog.pg_attribute src_a ON src_a.attrelid = src_c.oid AND src_a.attnum = con.conkey[1]
+            JOIN pg_catalog.pg_class ref_c ON ref_c.oid = con.confrelid
+            JOIN pg_catalog.pg_namespace ref_n ON ref_n.oid = ref_c.relnamespace
+            JOIN pg_catalog.pg_attribute ref_a ON ref_a.attrelid = ref_c.oid AND ref_a.attnum = con.confkey[1]
+            WHERE con.contype = 'f'
+              AND array_length(con.conkey, 1) = 1
+              AND array_length(con.confkey, 1) = 1
+              AND src_n.nspname = @schema
+              AND src_c.relname = @table
+              AND NOT src_a.attisdropped
+              AND NOT ref_a.attisdropped;
+            """;
+
+        try
+        {
+            await using var conn = new NpgsqlConnection(connectionString);
+            await conn.OpenAsync(cancellationToken);
+            await using var cmd = new NpgsqlCommand(sql, conn);
+            cmd.Parameters.AddWithValue("schema", schemaName.Trim());
+            cmd.Parameters.AddWithValue("table", tableName.Trim());
+
+            var links = new List<WabPhysicalForeignKeyDto>();
+            await using var rdr = await cmd.ExecuteReaderAsync(cancellationToken);
+            while (await rdr.ReadAsync(cancellationToken))
+            {
+                links.Add(new WabPhysicalForeignKeyDto(
+                    rdr.GetString(0),
+                    rdr.GetString(1),
+                    rdr.GetString(2),
+                    rdr.GetString(3)));
+            }
+
+            return links;
         }
         catch
         {
@@ -429,6 +595,112 @@ public sealed class NpgsqlPhysicalSchemaExecutor(IConfiguration configuration)
             return Result.Failure<IReadOnlyDictionary<string, string?>>(new Error(
                 "wab.record.insert_failed",
                 $"Failed to save record in '{schemaName}.{tableName}': {ex.Message}"));
+        }
+    }
+
+    public async Task<Result<IReadOnlyDictionary<string, string?>>> UpdateTableRecordAsync(
+        WabDatabaseConnection connection,
+        string schemaName,
+        string tableName,
+        WabColumnDto keyColumn,
+        string rawKeyValue,
+        IReadOnlyList<(WabColumnDto Column, string? RawValue)> values,
+        IReadOnlyList<string> returnColumns,
+        CancellationToken cancellationToken = default)
+    {
+        if (!WabIdentifierRules.IsValidSchemaName(schemaName, out var schemaErr))
+            return Result.Failure<IReadOnlyDictionary<string, string?>>(Error.Validation("wab.schema.invalid_name", schemaErr!));
+
+        if (!WabIdentifierRules.IsValidIdentifier(tableName, "Table name", out var tblErr))
+            return Result.Failure<IReadOnlyDictionary<string, string?>>(Error.Validation("wab.table.invalid_name", tblErr!));
+
+        if (!WabIdentifierRules.IsValidIdentifier(keyColumn.ColumnName, "Primary key column", out var pkErr))
+            return Result.Failure<IReadOnlyDictionary<string, string?>>(Error.Validation("wab.column.invalid_name", pkErr!));
+
+        if (values.Count == 0)
+            return Result.Failure<IReadOnlyDictionary<string, string?>>(Error.Validation("wab.record.no_values", "No column values provided for update."));
+
+        var connectionString = ResolveConnectionString(connection);
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            return Result.Failure<IReadOnlyDictionary<string, string?>>(Error.Validation(
+                "wab.connection.secret_missing",
+                $"Cannot update record on '{connection.ConnectionName}': no credential secret is configured."));
+        }
+
+        if (!TryCreateTypedParameter("@pk", keyColumn, rawKeyValue, out var pkParam, out var pkConvErr))
+            return Result.Failure<IReadOnlyDictionary<string, string?>>(Error.Validation("wab.record.invalid_key", pkConvErr!));
+
+        var quotedSchema = WabPostgreSqlDdlGenerator.QuoteIdent(schemaName);
+        var quotedTable = WabPostgreSqlDdlGenerator.QuoteIdent(tableName);
+        var quotedPk = WabPostgreSqlDdlGenerator.QuoteIdent(keyColumn.ColumnName);
+
+        var setClauses = new List<string>(values.Count);
+        var parameters = new List<NpgsqlParameter>(values.Count + 1) { pkParam! };
+
+        for (var i = 0; i < values.Count; i++)
+        {
+            var (col, rawVal) = values[i];
+            if (!WabIdentifierRules.IsValidIdentifier(col.ColumnName, "Column name", out var colErr))
+                return Result.Failure<IReadOnlyDictionary<string, string?>>(Error.Validation("wab.column.invalid_name", colErr!));
+
+            if (!TryCreateTypedParameter($"@p{i}", col, rawVal, out var param, out var convErr))
+                return Result.Failure<IReadOnlyDictionary<string, string?>>(Error.Validation("wab.record.invalid_value", convErr!));
+
+            setClauses.Add($"{WabPostgreSqlDdlGenerator.QuoteIdent(col.ColumnName)} = @p{i}");
+            parameters.Add(param!);
+        }
+
+        var validReturnCols = returnColumns
+            .Where(c => WabIdentifierRules.IsValidIdentifier(c, "Column name", out _))
+            .ToList();
+
+        var returningClause = validReturnCols.Count > 0
+            ? $" RETURNING {string.Join(", ", validReturnCols.Select(c => $"{WabPostgreSqlDdlGenerator.QuoteIdent(c)}::text"))}"
+            : string.Empty;
+
+        var sql = $"UPDATE {quotedSchema}.{quotedTable} SET {string.Join(", ", setClauses)} WHERE {quotedPk} = @pk{returningClause};";
+
+        try
+        {
+            await using var conn = new NpgsqlConnection(connectionString);
+            await conn.OpenAsync(cancellationToken);
+            await using var cmd = new NpgsqlCommand(sql, conn);
+            foreach (var p in parameters)
+                cmd.Parameters.Add(p);
+
+            var savedRow = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+            if (validReturnCols.Count > 0)
+            {
+                await using var rdr = await cmd.ExecuteReaderAsync(cancellationToken);
+                if (!await rdr.ReadAsync(cancellationToken))
+                {
+                    return Result.Failure<IReadOnlyDictionary<string, string?>>(Error.NotFound(
+                        "wab.record.not_found",
+                        $"Record with key '{rawKeyValue}' was not found in '{schemaName}.{tableName}'."));
+                }
+
+                for (var i = 0; i < validReturnCols.Count; i++)
+                    savedRow[validReturnCols[i]] = rdr.IsDBNull(i) ? null : rdr.GetString(i);
+            }
+            else
+            {
+                var affected = await cmd.ExecuteNonQueryAsync(cancellationToken);
+                if (affected == 0)
+                {
+                    return Result.Failure<IReadOnlyDictionary<string, string?>>(Error.NotFound(
+                        "wab.record.not_found",
+                        $"Record with key '{rawKeyValue}' was not found in '{schemaName}.{tableName}'."));
+                }
+            }
+
+            return Result.Success<IReadOnlyDictionary<string, string?>>(savedRow);
+        }
+        catch (Exception ex)
+        {
+            return Result.Failure<IReadOnlyDictionary<string, string?>>(new Error(
+                "wab.record.update_failed",
+                $"Failed to update record in '{schemaName}.{tableName}': {ex.Message}"));
         }
     }
 

@@ -37,6 +37,8 @@ public sealed class WabColumn : AuditableEntity
     public bool IsPrimaryKey { get; private set; }
     public bool IsForeignKey { get; private set; }
     public string? FkReference { get; private set; }
+    public string? ParentColumnName { get; private set; }
+    public string? CascadeFilterColumn { get; private set; }
     public bool IsNullable { get; private set; } = true;
     public bool IsUnique { get; private set; }
     public string? DefaultValue { get; private set; }
@@ -78,7 +80,9 @@ public sealed class WabColumn : AuditableEntity
         bool isFilterable = false,
         bool isSortable = false,
         bool isEncrypted = false,
-        string? createdBy = null)
+        string? createdBy = null,
+        string? parentColumnName = null,
+        string? cascadeFilterColumn = null)
     {
         if (tableId == Guid.Empty)
             throw new ArgumentException("TableId cannot be empty.", nameof(tableId));
@@ -106,7 +110,9 @@ public sealed class WabColumn : AuditableEntity
             isFilterable,
             isSortable,
             isEncrypted,
-            createdBy);
+            createdBy,
+            parentColumnName,
+            cascadeFilterColumn);
         CreatedBy = string.IsNullOrWhiteSpace(createdBy) ? null : createdBy.Trim();
     }
 
@@ -132,7 +138,9 @@ public sealed class WabColumn : AuditableEntity
         bool isFilterable = false,
         bool isSortable = false,
         bool isEncrypted = false,
-        string? updatedBy = null)
+        string? updatedBy = null,
+        string? parentColumnName = null,
+        string? cascadeFilterColumn = null)
     {
         if (dataTypeId == Guid.Empty)
             throw new ArgumentException("DataTypeId cannot be empty.", nameof(dataTypeId));
@@ -158,6 +166,24 @@ public sealed class WabColumn : AuditableEntity
         if (isPrimaryKey && isNullable)
             throw new ArgumentException("Primary key columns cannot be nullable.", nameof(isNullable));
 
+        var normalizedParentCol = string.IsNullOrWhiteSpace(parentColumnName) ? null : parentColumnName.Trim();
+        var normalizedFilterCol = string.IsNullOrWhiteSpace(cascadeFilterColumn) ? null : cascadeFilterColumn.Trim();
+
+        if ((normalizedParentCol is null) != (normalizedFilterCol is null))
+            throw new ArgumentException("Both parent column and cascade filter column must be specified together.");
+
+        if (normalizedParentCol is not null)
+        {
+            if (!isForeignKey)
+                throw new ArgumentException("Cascade relationship can only be configured on a foreign key column.", nameof(parentColumnName));
+            if (normalizedParentCol.Length > 63)
+                throw new ArgumentException("Parent column name cannot exceed 63 characters.", nameof(parentColumnName));
+            if (normalizedFilterCol!.Length > 63)
+                throw new ArgumentException("Cascade filter column name cannot exceed 63 characters.", nameof(cascadeFilterColumn));
+            if (string.Equals(normalizedParentCol, normalizedCol, StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("A column cannot cascade from itself.", nameof(parentColumnName));
+        }
+
         DataTypeId = dataTypeId;
         OrdinalPosition = ordinalPosition;
         ColumnName = normalizedCol;
@@ -169,6 +195,8 @@ public sealed class WabColumn : AuditableEntity
         IsPrimaryKey = isPrimaryKey;
         IsForeignKey = isForeignKey;
         FkReference = string.IsNullOrWhiteSpace(fkReference) ? null : fkReference.Trim();
+        ParentColumnName = normalizedParentCol;
+        CascadeFilterColumn = normalizedFilterCol;
         IsNullable = isNullable;
         IsUnique = isUnique;
         DefaultValue = string.IsNullOrWhiteSpace(defaultValue) ? null : defaultValue.Trim();

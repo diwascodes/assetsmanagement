@@ -31,6 +31,11 @@ namespace Iats.Modules.Wab.Infrastructure.Migrations
                         .HasColumnName("id")
                         .HasDefaultValueSql("gen_random_uuid()");
 
+                    b.Property<string>("CascadeFilterColumn")
+                        .HasMaxLength(63)
+                        .HasColumnType("character varying(63)")
+                        .HasColumnName("cascade_filter_column");
+
                     b.Property<string>("ColumnName")
                         .IsRequired()
                         .HasMaxLength(63)
@@ -148,6 +153,11 @@ namespace Iats.Modules.Wab.Infrastructure.Migrations
                     b.Property<int>("OrdinalPosition")
                         .HasColumnType("integer")
                         .HasColumnName("ordinal_position");
+
+                    b.Property<string>("ParentColumnName")
+                        .HasMaxLength(63)
+                        .HasColumnType("character varying(63)")
+                        .HasColumnName("parent_column_name");
 
                     b.Property<int?>("Precision")
                         .HasColumnType("integer")
@@ -1080,6 +1090,12 @@ namespace Iats.Modules.Wab.Infrastructure.Migrations
                         .HasColumnType("boolean")
                         .HasDefaultValue(true)
                         .HasColumnName("is_active");
+
+                    b.Property<bool>("IsLookup")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_lookup");
 
                     b.Property<Guid>("SchemaId")
                         .HasColumnType("uuid")

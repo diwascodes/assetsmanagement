@@ -1,0 +1,436 @@
+@using System.Text.Json
+@using Iats.Infrastructure.Common.Authorization
+@using Iats.Modules.Wab.Api.Models
+@using Iats.Modules.Wab.Application
+@model WabLookupIndexViewModel
+@{
+    ViewData["Title"] = "Lookup";
+    ViewData["Breadcrumb"] = "WAB Studio";
+    ViewData["BreadcrumbController"] = "WabTableDesignerUi";
+
+    var canSave = User.IsInRole("Admin") || User.HasPermission(WabPermissions.DesignTables);
+    var jsonOpts = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+    var rowsJson = JsonSerializer.Serialize(Model.Records.Rows, jsonOpts);
+    var fieldsJson = JsonSerializer.Serialize(Model.FormFields.Select(f => new
+    {
+        f.ColumnName,
+        f.DataTypeName,
+        f.IsPrimaryKey,
+        f.IdentityMode
+    }), jsonOpts);
+}
+
+@if (TempData["StatusMessage"] is string statusMsg)
+{
+    <div class="alert alert-success alert-dismissible fade show" role="alert">
+        <i class="bi bi-check-circle-fill me-2"></i>@statusMsg
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+    </div>
+}
+
+@if (TempData["ErrorMessage"] is string errorMsg)
+{
+    <div class="alert alert-danger alert-dismissible fade show" role="alert">
+        <i class="bi bi-exclamation-octagon-fill me-2"></i>@errorMsg
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+    </div>
+}
+
+@if (!string.IsNullOrWhiteSpace(Model.LoadError))
+{
+    <div class="alert alert-warning alert-dismissible fade show" role="alert">
+        <i class="bi bi-exclamation-triangle-fill me-2"></i>@Model.LoadError
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+    </div>
+}
+
+<!-- Lookup Dropdown Selector -->
+<div class="card mb-4">
+    <div class="card-body py-3 d-flex flex-wrap align-items-center justify-content-between gap-3">
+        <div class="d-flex flex-wrap align-items-center gap-2 flex-grow-1">
+            <label for="lookupTableSelect" class="fw-semibold mb-0 text-nowrap">
+                <i class="bi bi-list-ul me-1"></i>Select Lookup:
+            </label>
+            <select id="lookupTableSelect" class="form-select" style="max-width: 420px;" @(Model.LookupTables.Count == 0 ? "disabled" : "")>
+                @if (Model.LookupTables.Count == 0)
+                {
+                    <option value="">No created lookup tables available</option>
+                }
+                else
+                {
+                    @foreach (var t in Model.LookupTables)
+                    {
+                        <option value="@t.Id" selected="@(Model.ActiveTable?.Id == t.Id)">
+                            @t.DisplayName (@t.SchemaName.@t.TableName)
+                        </option>
+                    }
+                }
+            </select>
+            @if (Model.ActiveTable is not null)
+            {
+                <span class="badge text-bg-info">Lookup</span>
+                <span class="badge text-bg-success">@Model.ActiveTable.Status</span>
+            }
+        </div>
+        <a asp-controller="WabTableDesignerUi" asp-action="Index" asp-route-category="lookup" asp-route-tableId="@Model.ActiveTable?.Id" class="btn btn-outline-secondary btn-sm">
+            <i class="bi bi-sliders me-1"></i> Manage in Table Designer
+        </a>
+    </div>
+</div>
+
+@if (Model.LookupTables.Count == 0 || Model.ActiveTable is null)
+{
+    <div class="card">
+        <div class="card-body text-center py-5">
+            <i class="bi bi-list-ul fs-1 text-muted d-block mb-2"></i>
+            <h4>No Created Lookup Tables Found</h4>
+            <p class="text-muted mb-3">
+                Create a table with <strong>Is Lookup Table</strong> checked in <strong>Table Designer</strong> and execute its DDL command first, then select it here to insert or update data.
+            </p>
+            <a asp-controller="WabTableDesignerUi" asp-action="Index" asp-route-category="lookup" class="btn btn-primary">
+                <i class="bi bi-table me-1"></i> Go to Lookup Tables in Designer
+            </a>
+        </div>
+    </div>
+}
+else
+{
+    <!-- Insert / Update Lookup Form -->
+    <div class="card mb-4">
+        <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+            <div>
+                <h5 class="card-title mb-0">
+                    <i class="bi bi-pencil-square me-2"></i>@Model.ActiveTable.DisplayName
+                    <code class="ms-2 small">@Model.ActiveTable.SchemaName.@Model.ActiveTable.TableName</code>
+                </h5>
+                @if (!string.IsNullOrWhiteSpace(Model.ActiveTable.Description))
+                {
+                    <div class="small text-muted mt-1">@Model.ActiveTable.Description</div>
+                }
+            </div>
+            <span id="lookupFormModeBadge" class="badge text-bg-primary">Mode: Insert New</span>
+        </div>
+
+        <form id="lookupEntryForm" method="post">
+            @Html.AntiForgeryToken()
+            <input type="hidden" id="recordKeyInput" name="__RecordKey" value="" />
+            <div class="card-body">
+                @if (Model.FormFields.Count == 0)
+                {
+                    <div class="alert alert-info mb-0">
+                        No editable fields are configured for this lookup table. Check columns in Table Designer.
+                    </div>
+                }
+                else
+                {
+                    <div class="row g-3">
+                        @foreach (var col in Model.FormFields)
+                        {
+                            var isRequired = !col.IsNullable && string.IsNullOrWhiteSpace(col.DefaultValue);
+                            var upperType = (col.DataTypeName ?? string.Empty).Trim().ToUpperInvariant();
+                            var fieldId = $"lkp_{col.ColumnName}";
+
+                            <div class="col-md-6">
+                                <label for="@fieldId" class="form-label">
+                                    @col.DisplayName
+                                    @if (isRequired)
+                                    {
+                                        <span class="text-danger">*</span>
+                                    }
+                                    @if (col.IsPrimaryKey)
+                                    {
+                                        <span class="badge text-bg-warning ms-1">PK</span>
+                                    }
+                                    @if (col.IsForeignKey)
+                                    {
+                                        <span class="badge text-bg-info ms-1" title="@col.FkReference">FK</span>
+                                    }
+                                    <span class="badge text-bg-light border ms-1 fw-normal">@col.DataTypeName</span>
+                                </label>
+
+                                @if (col.IsForeignKey)
+                                {
+                                    var hasCascadeParent = !string.IsNullOrWhiteSpace(col.ParentColumnName) &&
+                                                           !string.IsNullOrWhiteSpace(col.CascadeFilterColumn);
+                                    var parentDisplay = hasCascadeParent
+                                        ? (Model.FormFields.FirstOrDefault(f => string.Equals(f.ColumnName, col.ParentColumnName, StringComparison.OrdinalIgnoreCase))?.DisplayName ?? col.ParentColumnName)
+                                        : null;
+                                    Model.ForeignKeyLookups.TryGetValue(col.ColumnName, out var lookupRows);
+                                    <select id="@fieldId"
+                                            name="@col.ColumnName"
+                                            data-col-name="@col.ColumnName"
+                                            data-display-name="@col.DisplayName"
+                                            data-cascade-parent="@(hasCascadeParent ? col.ParentColumnName : "")"
+                                            data-parent-display="@(parentDisplay ?? "")"
+                                            data-orig-disabled="@(!canSave ? "true" : "false")"
+                                            class="form-select lookup-field-input wab-fk-select"
+                                            @(isRequired ? "required" : "")
+                                            @(!canSave || hasCascadeParent ? "disabled" : "")>
+                                        <option value="">@(hasCascadeParent ? $"— Select {parentDisplay} first —" : $"— Select {col.DisplayName} —")</option>
+                                        @if (!hasCascadeParent && lookupRows is not null)
+                                        {
+                                            @foreach (var row in lookupRows)
+                                            {
+                                                <option value="@row.KeyValue">@row.DisplayLabel</option>
+                                            }
+                                        }
+                                    </select>
+                                }
+                                else if (upperType == "BOOLEAN")
+                                {
+                                    <div class="form-check form-switch mt-1">
+                                        <input type="hidden" name="@col.ColumnName" value="false" />
+                                        <input id="@fieldId" name="@col.ColumnName" data-col-name="@col.ColumnName" type="checkbox" value="true" class="form-check-input lookup-field-input" @(!canSave ? "disabled" : "") />
+                                        <label class="form-check-label" for="@fieldId">Yes / Enabled</label>
+                                    </div>
+                                }
+                                else if (upperType == "DATE")
+                                {
+                                    <input id="@fieldId" name="@col.ColumnName" data-col-name="@col.ColumnName" type="date" class="form-control lookup-field-input" @(isRequired ? "required" : "") @(!canSave ? "disabled" : "") />
+                                }
+                                else if (upperType == "TIME")
+                                {
+                                    <input id="@fieldId" name="@col.ColumnName" data-col-name="@col.ColumnName" type="time" class="form-control lookup-field-input" @(isRequired ? "required" : "") @(!canSave ? "disabled" : "") />
+                                }
+                                else if (upperType is "TIMESTAMP" or "TIMESTAMPTZ")
+                                {
+                                    <input id="@fieldId" name="@col.ColumnName" data-col-name="@col.ColumnName" type="datetime-local" class="form-control lookup-field-input" @(isRequired ? "required" : "") @(!canSave ? "disabled" : "") />
+                                }
+                                else if (upperType is "SMALLINT" or "INTEGER" or "BIGINT")
+                                {
+                                    <input id="@fieldId" name="@col.ColumnName" data-col-name="@col.ColumnName" type="number" step="1" class="form-control lookup-field-input" placeholder="@(col.DefaultValue ?? "0")" @(isRequired ? "required" : "") @(!canSave ? "disabled" : "") />
+                                }
+                                else if (upperType is "NUMERIC" or "DECIMAL" or "REAL" or "DOUBLE PRECISION")
+                                {
+                                    <input id="@fieldId" name="@col.ColumnName" data-col-name="@col.ColumnName" type="number" step="any" class="form-control lookup-field-input" placeholder="@(col.DefaultValue ?? "0.00")" @(isRequired ? "required" : "") @(!canSave ? "disabled" : "") />
+                                }
+                                else if (upperType is "TEXT" or "JSON" or "JSONB" or "XML")
+                                {
+                                    <textarea id="@fieldId" name="@col.ColumnName" data-col-name="@col.ColumnName" rows="2" class="form-control lookup-field-input" placeholder="@(col.DefaultValue ?? "")" @(isRequired ? "required" : "") @(!canSave ? "disabled" : "")></textarea>
+                                }
+                                else
+                                {
+                                    <input id="@fieldId" name="@col.ColumnName" data-col-name="@col.ColumnName" type="text" class="form-control lookup-field-input"
+                                           maxlength="@(col.Length > 0 ? col.Length : null)"
+                                           placeholder="@(upperType == "UUID" ? "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" : (col.DefaultValue ?? ""))"
+                                           @(isRequired ? "required" : "") @(!canSave ? "disabled" : "") />
+                                }
+
+                                @if (!string.IsNullOrWhiteSpace(col.Description) || !string.IsNullOrWhiteSpace(col.DefaultValue))
+                                {
+                                    <div class="form-text">
+                                        @col.Description
+                                        @if (!string.IsNullOrWhiteSpace(col.DefaultValue))
+                                        {
+                                            <span class="ms-1">(Default: <code>@col.DefaultValue</code>)</span>
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+            @if (Model.FormFields.Count > 0 && canSave)
+            {
+                <div class="card-footer d-flex flex-wrap justify-content-end gap-2">
+                    <button type="button" id="btnResetLookupForm" class="btn btn-outline-secondary">
+                        <i class="bi bi-arrow-counterclockwise me-1"></i> Clear / New
+                    </button>
+                    <button type="submit"
+                            id="btnInsertRecord"
+                            formaction="@Url.Action("InsertRecord", "WabLookupUi", new { tableId = Model.ActiveTable.Id })"
+                            class="btn btn-primary">
+                        <i class="bi bi-plus-circle me-1"></i> Insert
+                    </button>
+                    <button type="submit"
+                            id="btnUpdateRecord"
+                            formaction="@Url.Action("UpdateRecord", "WabLookupUi", new { tableId = Model.ActiveTable.Id })"
+                            class="btn btn-success"
+                            disabled
+                            title="Select a row below to edit and update">
+                        <i class="bi bi-check2-square me-1"></i> Update
+                    </button>
+                </div>
+            }
+        </form>
+    </div>
+
+    <!-- Lookup Data Grid -->
+    <div class="card">
+        <div class="card-header d-flex align-items-center justify-content-between">
+            <h5 class="card-title mb-0">
+                <i class="bi bi-table me-2"></i>Lookup Data (<code>@Model.ActiveTable.SchemaName.@Model.ActiveTable.TableName</code>)
+            </h5>
+            <span class="badge text-bg-secondary">@Model.Records.Rows.Count row(s)</span>
+        </div>
+        <div class="card-body p-0">
+            <div class="table-responsive">
+                <table class="table table-striped table-hover align-middle mb-0">
+                    <thead>
+                    <tr>
+                        @if (Model.Records.Columns.Count == 0)
+                        {
+                            <th>No columns available</th>
+                        }
+                        else
+                        {
+                            @foreach (var colName in Model.Records.Columns)
+                            {
+                                <th><code>@colName</code></th>
+                            }
+                            @if (canSave && !string.IsNullOrWhiteSpace(Model.PrimaryKeyColumn))
+                            {
+                                <th style="width: 100px" class="text-end">Actions</th>
+                            }
+                        }
+                    </tr>
+                    </thead>
+                    <tbody>
+                    @if (Model.Records.Rows.Count == 0)
+                    {
+                        <tr>
+                            <td colspan="@Math.Max(1, Model.Records.Columns.Count + (canSave && !string.IsNullOrWhiteSpace(Model.PrimaryKeyColumn) ? 1 : 0))" class="text-center text-muted py-4">
+                                No lookup records found yet. Use the form above and click <strong>Insert</strong>.
+                            </td>
+                        </tr>
+                    }
+                    else
+                    {
+                        @for (var i = 0; i < Model.Records.Rows.Count; i++)
+                        {
+                            var row = Model.Records.Rows[i];
+                            <tr>
+                                @foreach (var colName in Model.Records.Columns)
+                                {
+                                    row.TryGetValue(colName, out var cellVal);
+                                    <td>@(cellVal ?? "—")</td>
+                                }
+                                @if (canSave && !string.IsNullOrWhiteSpace(Model.PrimaryKeyColumn))
+                                {
+                                    <td class="text-end">
+                                        <button type="button" class="btn btn-outline-primary btn-sm btn-edit-lookup-row" data-row-idx="@i">
+                                            <i class="bi bi-pencil me-1"></i>Edit
+                                        </button>
+                                    </td>
+                                }
+                            </tr>
+                        }
+                    }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+}
+
+@section Scripts {
+    <partial name="_WabCascadeDropdownsScript" />
+    <script>
+        (() => {
+            document.getElementById('lookupTableSelect')?.addEventListener('change', (e) => {
+                if (e.target.value) {
+                    window.location.href = `/Wab/Lookup?tableId=${encodeURIComponent(e.target.value)}`;
+                }
+            });
+
+            const LOOKUP_ROWS = @Html.Raw(rowsJson);
+            const FORM_FIELDS = @Html.Raw(fieldsJson);
+            const PK_COL = @Html.Raw(JsonSerializer.Serialize(Model.PrimaryKeyColumn, jsonOpts));
+            const ACTIVE_TABLE_ID = '@(Model.ActiveTable?.Id.ToString() ?? string.Empty)';
+
+            const cascadeApi = window.initWabCascadeDropdowns({
+                endpointBase: '/Wab/Lookup',
+                tableId: ACTIVE_TABLE_ID,
+                selector: 'select.wab-fk-select'
+            });
+
+            const keyInput = document.getElementById('recordKeyInput');
+            const modeBadge = document.getElementById('lookupFormModeBadge');
+            const btnInsert = document.getElementById('btnInsertRecord');
+            const btnUpdate = document.getElementById('btnUpdateRecord');
+            const formEl = document.getElementById('lookupEntryForm');
+
+            const getRowVal = (row, colName) => {
+                if (!row) return null;
+                if (Object.prototype.hasOwnProperty.call(row, colName)) return row[colName];
+                const foundKey = Object.keys(row).find(k => k.toLowerCase() === colName.toLowerCase());
+                return foundKey ? row[foundKey] : null;
+            };
+
+            const formatForDatetimeLocal = (raw) => {
+                if (!raw) return '';
+                const d = new Date(raw);
+                if (Number.isNaN(d.getTime())) {
+                    return String(raw).replace(' ', 'T').slice(0, 16);
+                }
+                const pad = (n) => String(n).padStart(2, '0');
+                return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+            };
+
+            const resetToInsertMode = () => {
+                formEl?.reset();
+                cascadeApi?.resetAllChildren();
+                if (keyInput) keyInput.value = '';
+                if (modeBadge) {
+                    modeBadge.textContent = 'Mode: Insert New';
+                    modeBadge.className = 'badge text-bg-primary';
+                }
+                if (btnInsert) btnInsert.disabled = false;
+                if (btnUpdate) btnUpdate.disabled = true;
+                document.querySelectorAll('.lookup-field-input').forEach(el => {
+                    if (el.dataset.origDisabled !== 'true') {
+                        el.readOnly = false;
+                    }
+                });
+            };
+
+            document.getElementById('btnResetLookupForm')?.addEventListener('click', resetToInsertMode);
+
+            document.querySelectorAll('.btn-edit-lookup-row').forEach(btn => {
+                btn.addEventListener('click', async () => {
+                    const idx = Number(btn.dataset.rowIdx);
+                    const row = LOOKUP_ROWS[idx];
+                    if (!row || !PK_COL) return;
+
+                    const pkVal = getRowVal(row, PK_COL);
+                    if (pkVal === null || pkVal === undefined || pkVal === '') return;
+
+                    if (keyInput) keyInput.value = pkVal;
+                    if (modeBadge) {
+                        modeBadge.textContent = `Mode: Update (${PK_COL} = ${pkVal})`;
+                        modeBadge.className = 'badge text-bg-success';
+                    }
+                    if (btnInsert) btnInsert.disabled = false;
+                    if (btnUpdate) btnUpdate.disabled = false;
+
+                    FORM_FIELDS.forEach(f => {
+                        const el = document.querySelector(`.lookup-field-input[data-col-name="${CSS.escape(f.columnName)}"]`);
+                        if (!el || el.classList.contains('wab-fk-select')) return;
+
+                        const rawVal = getRowVal(row, f.columnName);
+
+                        if (el.type === 'checkbox') {
+                            const normalized = String(rawVal ?? '').trim().toLowerCase();
+                            el.checked = normalized === 'true' || normalized === 't' || normalized === '1' || normalized === 'yes';
+                        } else if (el.type === 'datetime-local') {
+                            el.value = formatForDatetimeLocal(rawVal);
+                        } else if (el.type === 'date') {
+                            el.value = rawVal ? String(rawVal).slice(0, 10) : '';
+                        } else if (el.type === 'time') {
+                            el.value = rawVal ? String(rawVal).slice(0, 8) : '';
+                        } else {
+                            el.value = rawVal ?? '';
+                        }
+                    });
+
+                    if (cascadeApi) {
+                        await cascadeApi.hydrateValues((colName) => getRowVal(row, colName));
+                    }
+
+                    formEl?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                });
+            });
+        })();
+    </script>
+}

@@ -20,20 +20,66 @@ public sealed class WabTableDesignerUiController(
         [FromQuery] Guid? tableId = null,
         [FromQuery] Guid? schemaId = null,
         [FromQuery] string? tab = null,
+        [FromQuery] string? category = null,
         CancellationToken cancellationToken = default)
     {
+        var schemas = (await schemaService.GetSchemasAsync(cancellationToken))
+            .Where(s => !s.IsSystem)
+            .ToList();
+
+        if (!schemas.Any(s => string.Equals(s.SchemaName, "public", StringComparison.OrdinalIgnoreCase)))
+        {
+            var ensuredPublic = await schemaService.EnsurePublicSchemaAsync(User?.Identity?.Name, cancellationToken);
+            if (ensuredPublic is { IsSuccess: true })
+                schemas.Insert(0, ensuredPublic.Value);
+        }
+
         var tables = await tableService.GetTablesAsync(schemaId, cancellationToken);
         if (tables.Count == 0 && schemaId.HasValue)
             tables = await tableService.GetTablesAsync(null, cancellationToken);
 
-        var selectedId = tableId ?? tables.FirstOrDefault()?.Id;
+        Guid? selectedId = null;
+        string activeCategory;
+
+        if (tableId.HasValue)
+        {
+            selectedId = tableId.Value;
+            var matched = tables.FirstOrDefault(t => t.Id == tableId.Value);
+            activeCategory = matched?.IsLookup == true ? "lookup" : "main";
+        }
+        else if (string.Equals(category, "lookup", StringComparison.OrdinalIgnoreCase))
+        {
+            activeCategory = "lookup";
+            selectedId = tables.FirstOrDefault(t => t.IsLookup)?.Id;
+        }
+        else if (string.Equals(category, "main", StringComparison.OrdinalIgnoreCase))
+        {
+            activeCategory = "main";
+            selectedId = tables.FirstOrDefault(t => !t.IsLookup)?.Id;
+        }
+        else
+        {
+            var defaultMain = tables.FirstOrDefault(t => !t.IsLookup);
+            if (defaultMain is not null)
+            {
+                activeCategory = "main";
+                selectedId = defaultMain.Id;
+            }
+            else
+            {
+                var defaultAny = tables.FirstOrDefault();
+                activeCategory = defaultAny?.IsLookup == true ? "lookup" : "main";
+                selectedId = defaultAny?.Id;
+            }
+        }
+
         WabTableDetailDto? activeTable = selectedId.HasValue
             ? await tableService.GetTableDetailAsync(selectedId.Value, cancellationToken)
             : null;
 
-        var schemas = (await schemaService.GetSchemasAsync(cancellationToken))
-            .Where(s => !s.IsSystem)
-            .ToList();
+        if (activeTable is not null)
+            activeCategory = activeTable.IsLookup ? "lookup" : "main";
+
         var connections = await schemaService.GetConnectionsAsync(cancellationToken) ?? [];
         var dataTypes = await catalogService.GetDataTypesAsync(activeOnly: true, cancellationToken);
         var referenceTables = await tableService.GetReferenceTableOptionsAsync(activeTable?.Id, cancellationToken);
@@ -48,7 +94,8 @@ public sealed class WabTableDesignerUiController(
             referenceTables,
             activeTab,
             schemaId,
-            connections));
+            connections,
+            activeCategory));
     }
 
     [HttpGet("{tableId:guid}/Detail")]
@@ -135,6 +182,23 @@ public sealed class WabTableDesignerUiController(
     {
         var rows = await tableService.GetReferenceSampleRowsAsync(schemaName, tableName, columnName, tableId, cancellationToken);
         return Ok(rows);
+    }
+
+    [HttpGet("CascadeFilterCandidates")]
+    public async Task<IActionResult> CascadeFilterCandidates(
+        [FromQuery] string targetSchema,
+        [FromQuery] string targetTable,
+        [FromQuery] string? parentFkReference = null,
+        [FromQuery] Guid? tableId = null,
+        CancellationToken cancellationToken = default)
+    {
+        var candidates = await tableService.GetCascadeFilterCandidatesAsync(
+            targetSchema,
+            targetTable,
+            parentFkReference,
+            tableId,
+            cancellationToken);
+        return Ok(candidates);
     }
 
     private IActionResult MapJsonError(Error error)

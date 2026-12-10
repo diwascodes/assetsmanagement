@@ -1,12 +1,16 @@
+using System.Text.RegularExpressions;
 using Iats.Modules.Wab.Domain;
 using Iats.SharedKernel;
 
 namespace Iats.Modules.Wab.Application;
 
-public sealed class WabTableDesignerService(
+public sealed partial class WabTableDesignerService(
     IWabTableDesignerRepository repository,
-    IPhysicalSchemaExecutor physicalSchemaExecutor) : IWabTableDesignerService
+    IPhysicalSchemaExecutor physicalSchemaExecutor,
+    IWabSchemaService? schemaService = null) : IWabTableDesignerService
 {
+    [GeneratedRegex(@"^([a-z0-9_]+)\.([a-z0-9_]+)\(([^)]+)\)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex FkTargetRegex();
     private static readonly IReadOnlySet<string> AllowedTableTypes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         "Transactional", "Master", "Reference", "Junction", "Log"
@@ -36,7 +40,8 @@ public sealed class WabTableDesignerService(
                 t.Status,
                 t.Version,
                 t.Columns.Count,
-                t.UpdatedAt ?? t.CreatedAt))
+                t.UpdatedAt ?? t.CreatedAt,
+                t.IsLookup))
             .ToList();
     }
 
@@ -140,9 +145,148 @@ public sealed class WabTableDesignerService(
             schemaName.Trim(),
             tableName.Trim(),
             keyColumnName.Trim(),
-            limit: 25,
+            limit: 200,
             connection,
             cancellationToken) ?? [];
+    }
+
+    public async Task<IReadOnlyList<WabReferenceSampleRowDto>> GetFormCascadeLookupRowsAsync(
+        Guid tableId,
+        string columnName,
+        string? parentValue,
+        CancellationToken cancellationToken = default)
+    {
+        if (tableId == Guid.Empty || string.IsNullOrWhiteSpace(columnName))
+            return [];
+
+        var table = await repository.GetTableDetailAsync(tableId, cancellationToken);
+        if (table is null)
+            return [];
+
+        var targetCol = table.Columns.FirstOrDefault(c =>
+            c.IsActive &&
+            c.IsForeignKey &&
+            !string.IsNullOrWhiteSpace(c.FkReference) &&
+            string.Equals(c.ColumnName, columnName.Trim(), StringComparison.OrdinalIgnoreCase));
+
+        if (targetCol is null || !TryParseFkTarget(targetCol.FkReference, out var refSchema, out var refTable, out var refKeyCol))
+            return [];
+
+        var hasCascade = !string.IsNullOrWhiteSpace(targetCol.ParentColumnName) &&
+                         !string.IsNullOrWhiteSpace(targetCol.CascadeFilterColumn);
+
+        if (hasCascade && string.IsNullOrWhiteSpace(parentValue))
+            return [];
+
+        return await physicalSchemaExecutor.GetFilteredReferenceRowsAsync(
+            refSchema,
+            refTable,
+            refKeyCol,
+            hasCascade ? targetCol.CascadeFilterColumn : null,
+            hasCascade ? parentValue!.Trim() : null,
+            limit: 200,
+            table.Schema.Connection,
+            cancellationToken) ?? [];
+    }
+
+    public async Task<IReadOnlyList<WabCascadeColumnCandidateDto>> GetCascadeFilterCandidatesAsync(
+        string targetSchemaName,
+        string targetTableName,
+        string? parentFkReference = null,
+        Guid? contextTableId = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (!WabIdentifierRules.IsValidSchemaName(targetSchemaName, out _) ||
+            !WabIdentifierRules.IsValidIdentifier(targetTableName, "Table name", out _))
+        {
+            return [];
+        }
+
+        WabDatabaseConnection? connection = null;
+        if (contextTableId.HasValue && contextTableId.Value != Guid.Empty)
+        {
+            var table = await repository.GetTableDetailAsync(contextTableId.Value, cancellationToken);
+            connection = table?.Schema.Connection;
+        }
+
+        var safeSchema = targetSchemaName.Trim();
+        var safeTable = targetTableName.Trim();
+
+        IReadOnlyList<string>? cols = connection is not null
+            ? await physicalSchemaExecutor.GetExistingTableColumnsAsync(connection, safeSchema, safeTable, cancellationToken)
+            : null;
+
+        var allWabTables = await repository.GetTablesAsync(schemaId: null, cancellationToken);
+        var wabTargetTable = allWabTables.FirstOrDefault(t =>
+            string.Equals(t.Schema.SchemaName, safeSchema, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(t.TableName, safeTable, StringComparison.OrdinalIgnoreCase));
+
+        if (cols is null || cols.Count == 0)
+        {
+            if (wabTargetTable is null)
+                return [];
+
+            cols = wabTargetTable.Columns
+                .Where(c => c.IsActive)
+                .OrderBy(c => c.OrdinalPosition)
+                .Select(c => c.ColumnName)
+                .ToList();
+        }
+
+        var suggestedCols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (TryParseFkTarget(parentFkReference, out var parentRefSchema, out var parentRefTable, out _))
+        {
+            var physicalLinks = await physicalSchemaExecutor.GetPhysicalForeignKeyLinksAsync(
+                safeSchema,
+                safeTable,
+                connection,
+                cancellationToken) ?? [];
+
+            foreach (var link in physicalLinks)
+            {
+                if (string.Equals(link.ReferencedSchema, parentRefSchema, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(link.ReferencedTable, parentRefTable, StringComparison.OrdinalIgnoreCase))
+                {
+                    suggestedCols.Add(link.ColumnName);
+                }
+            }
+
+            if (wabTargetTable is not null)
+            {
+                foreach (var c in wabTargetTable.Columns.Where(c => c.IsActive && c.IsForeignKey))
+                {
+                    if (TryParseFkTarget(c.FkReference, out var s, out var t, out _) &&
+                        string.Equals(s, parentRefSchema, StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(t, parentRefTable, StringComparison.OrdinalIgnoreCase))
+                    {
+                        suggestedCols.Add(c.ColumnName);
+                    }
+                }
+            }
+
+            if (suggestedCols.Count == 0)
+            {
+                var heuristicName = $"{parentRefTable}_id";
+                var strippedHeuristic = parentRefTable.StartsWith("asset_", StringComparison.OrdinalIgnoreCase)
+                    ? $"{parentRefTable["asset_".Length..]}_id"
+                    : heuristicName;
+
+                foreach (var colName in cols)
+                {
+                    if (string.Equals(colName, heuristicName, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(colName, strippedHeuristic, StringComparison.OrdinalIgnoreCase))
+                    {
+                        suggestedCols.Add(colName);
+                    }
+                }
+            }
+        }
+
+        return cols
+            .Select(c => new WabCascadeColumnCandidateDto(c, suggestedCols.Contains(c)))
+            .OrderByDescending(c => c.IsSuggested)
+            .ThenBy(c => c.ColumnName, StringComparer.OrdinalIgnoreCase)
+            .ToList();
     }
 
     public async Task<Result<WabTableDetailDto>> CreateDraftTableAsync(
@@ -156,7 +300,7 @@ public sealed class WabTableDesignerService(
         if (string.IsNullOrWhiteSpace(request.DisplayName))
             return Result.Failure<WabTableDetailDto>(Error.Validation("wab.table.display_name_required", "Display name is required."));
 
-        var schema = await repository.GetSchemaWithConnectionAsync(request.SchemaId, cancellationToken);
+        var schema = await ResolveSchemaAsync(request.SchemaId, createdBy, cancellationToken);
         if (schema is null)
             return Result.Failure<WabTableDetailDto>(Error.NotFound("wab.schema.not_found", "Selected schema was not found."));
 
@@ -192,7 +336,8 @@ public sealed class WabTableDesignerService(
             status: "Draft",
             version: "v1.0",
             isActive: true,
-            createdBy: createdBy);
+            createdBy: createdBy,
+            isLookup: request.IsLookup);
 
         var defaultPk = new WabColumn(
             table.Id,
@@ -239,7 +384,11 @@ public sealed class WabTableDesignerService(
         if (string.IsNullOrWhiteSpace(request.DisplayName))
             return Result.Failure<WabTableDetailDto>(Error.Validation("wab.table.display_name_required", "Display name is required."));
 
-        var targetSchema = await repository.GetSchemaWithConnectionAsync(request.SchemaId, cancellationToken);
+        var targetSchemaId = request.SchemaId.HasValue && request.SchemaId.Value != Guid.Empty
+            ? request.SchemaId.Value
+            : table.SchemaId;
+
+        var targetSchema = await repository.GetSchemaWithConnectionAsync(targetSchemaId, cancellationToken);
         if (targetSchema is null)
             return Result.Failure<WabTableDetailDto>(Error.NotFound("wab.schema.not_found", "Selected schema was not found."));
 
@@ -300,6 +449,13 @@ public sealed class WabTableDesignerService(
                 Error.Validation("wab.table.validation_failed", string.Join(" ", validation.Errors)));
         }
 
+        var cascadeValidationError = ValidateCascadeConfiguration(request.Columns);
+        if (cascadeValidationError is not null)
+        {
+            return Result.Failure<WabTableDetailDto>(
+                Error.Validation("wab.table.invalid_cascade", cascadeValidationError));
+        }
+
         if (string.Equals(table.Status, "Draft", StringComparison.OrdinalIgnoreCase))
         {
             table.RenameAndMoveSchema(targetSchema.Id, normalizedTableName, updatedBy);
@@ -319,7 +475,8 @@ public sealed class WabTableDesignerService(
             nextStatus,
             table.Version,
             isActive: true,
-            updatedBy: updatedBy);
+            updatedBy: updatedBy,
+            isLookup: request.IsLookup);
 
         var newColumns = new List<WabColumn>(request.Columns.Count);
         for (var i = 0; i < request.Columns.Count; i++)
@@ -328,6 +485,13 @@ public sealed class WabTableDesignerService(
             var meta = typesByName[c.DataTypeName.Trim()];
             var isFk = c.IsForeignKey || !string.IsNullOrWhiteSpace(c.FkReference);
             var identityMode = string.IsNullOrWhiteSpace(c.IdentityMode) ? WabIdentityModes.None : c.IdentityMode.Trim().ToUpperInvariant();
+            var parentCol = isFk && !string.IsNullOrWhiteSpace(c.ParentColumnName) ? c.ParentColumnName.Trim() : null;
+            var filterCol = isFk && !string.IsNullOrWhiteSpace(c.CascadeFilterColumn) ? c.CascadeFilterColumn.Trim() : null;
+            if (parentCol is null || filterCol is null)
+            {
+                parentCol = null;
+                filterCol = null;
+            }
 
             newColumns.Add(new WabColumn(
                 table.Id,
@@ -352,7 +516,9 @@ public sealed class WabTableDesignerService(
                 isFilterable: c.IsFilterable,
                 isSortable: c.IsSortable,
                 isEncrypted: c.IsEncrypted,
-                createdBy: updatedBy));
+                createdBy: updatedBy,
+                parentColumnName: parentCol,
+                cascadeFilterColumn: filterCol));
         }
 
         await repository.ReplaceColumnsAsync(table, newColumns, cancellationToken);
@@ -497,6 +663,134 @@ public sealed class WabTableDesignerService(
             cancellationToken);
     }
 
+    public async Task<Result<WabTableRecordsDto>> GetLookupRecordsAsync(
+        Guid tableId,
+        CancellationToken cancellationToken = default)
+    {
+        var table = await repository.GetTableDetailAsync(tableId, cancellationToken);
+        if (table is null)
+            return Result.Failure<WabTableRecordsDto>(Error.NotFound("wab.table.not_found", "Table definition was not found."));
+
+        if (!string.Equals(table.Status, "Created", StringComparison.OrdinalIgnoreCase))
+            return Result.Success(new WabTableRecordsDto([], []));
+
+        var orderedCols = table.Columns
+            .Where(c => c.IsActive)
+            .OrderBy(c => c.OrdinalPosition)
+            .ThenBy(c => c.ColumnName)
+            .ToList();
+
+        var allActiveCols = orderedCols.Select(c => c.ColumnName).ToList();
+        var pkCol = orderedCols.FirstOrDefault(c => c.IsPrimaryKey)?.ColumnName;
+
+        return await physicalSchemaExecutor.GetTableRecordsAsync(
+            table.Schema.Connection,
+            table.Schema.SchemaName,
+            table.TableName,
+            allActiveCols,
+            pkCol,
+            limit: 200,
+            cancellationToken);
+    }
+
+    public async Task<Result<SaveWabTableRecordResultDto>> UpdateTableRecordAsync(
+        Guid tableId,
+        UpdateWabTableRecordRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var table = await repository.GetTableDetailAsync(tableId, cancellationToken);
+        if (table is null)
+            return Result.Failure<SaveWabTableRecordResultDto>(Error.NotFound("wab.table.not_found", "Table definition was not found."));
+
+        if (!string.Equals(table.Status, "Created", StringComparison.OrdinalIgnoreCase))
+        {
+            return Result.Failure<SaveWabTableRecordResultDto>(
+                Error.Validation("wab.table.not_created", $"Table '{table.Schema.SchemaName}.{table.TableName}' must be generated in PostgreSQL before updating data."));
+        }
+
+        var dataTypes = await repository.GetDataTypesAsync(cancellationToken);
+        var byId = dataTypes.ToDictionary(dt => dt.Id);
+        var detail = MapToDetailDto(table, byId, duplicateExists: false);
+
+        var activeCols = detail.Columns.Where(c => c.IsActive).ToList();
+        var pkCols = activeCols.Where(c => c.IsPrimaryKey).ToList();
+        if (pkCols.Count != 1)
+        {
+            return Result.Failure<SaveWabTableRecordResultDto>(
+                Error.Validation("wab.record.single_pk_required", "Updating records requires a table with a single primary key column."));
+        }
+
+        if (string.IsNullOrWhiteSpace(request.KeyValue))
+        {
+            return Result.Failure<SaveWabTableRecordResultDto>(
+                Error.Validation("wab.record.key_required", "Primary key value is required to update a record."));
+        }
+
+        var pkCol = pkCols[0];
+        var formCols = activeCols
+            .Where(c => c.InForm && !string.Equals(c.IdentityMode, WabIdentityModes.Always, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (formCols.Count == 0)
+        {
+            formCols = activeCols
+                .Where(c => !string.Equals(c.IdentityMode, WabIdentityModes.Always, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+        }
+
+        var editableCols = formCols
+            .Where(c => !(c.IsPrimaryKey && !string.Equals(c.IdentityMode, WabIdentityModes.None, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+
+        if (editableCols.Count == 0)
+        {
+            return Result.Failure<SaveWabTableRecordResultDto>(
+                Error.Validation("wab.record.no_editable_columns", "No editable columns are available to update."));
+        }
+
+        var valuesToUpdate = new List<(WabColumnDto Column, string? RawValue)>();
+        var submitted = request.Values ?? new Dictionary<string, string?>();
+
+        foreach (var col in editableCols)
+        {
+            if (col.IsPrimaryKey && !submitted.ContainsKey(col.ColumnName))
+                continue;
+
+            submitted.TryGetValue(col.ColumnName, out var rawVal);
+            var hasValue = !string.IsNullOrWhiteSpace(rawVal);
+
+            if (!hasValue && !col.IsNullable && string.IsNullOrWhiteSpace(col.DefaultValue) &&
+                string.Equals(col.IdentityMode, WabIdentityModes.None, StringComparison.OrdinalIgnoreCase))
+            {
+                return Result.Failure<SaveWabTableRecordResultDto>(
+                    Error.Validation("wab.record.required_field", $"Field '{col.DisplayName}' is required."));
+            }
+
+            valuesToUpdate.Add((col, rawVal));
+        }
+
+        var cascadeError = await ValidateSubmittedCascadeValuesAsync(table, editableCols, submitted, cancellationToken);
+        if (cascadeError is not null)
+            return Result.Failure<SaveWabTableRecordResultDto>(cascadeError);
+
+        var returnCols = activeCols.Select(c => c.ColumnName).ToList();
+        var updateResult = await physicalSchemaExecutor.UpdateTableRecordAsync(
+            table.Schema.Connection,
+            table.Schema.SchemaName,
+            table.TableName,
+            pkCol,
+            request.KeyValue.Trim(),
+            valuesToUpdate,
+            returnCols,
+            cancellationToken);
+
+        if (updateResult.IsFailure)
+            return Result.Failure<SaveWabTableRecordResultDto>(updateResult.Error);
+
+        return Result.Success(new SaveWabTableRecordResultDto(
+            $"Updated record in '{table.Schema.SchemaName}.{table.TableName}'.",
+            updateResult.Value));
+    }
+
     public async Task<Result<SaveWabTableRecordResultDto>> SaveTableRecordAsync(
         Guid tableId,
         SaveWabTableRecordRequest request,
@@ -541,6 +835,10 @@ public sealed class WabTableDesignerService(
 
             valuesToInsert.Add((col, rawVal));
         }
+
+        var cascadeError = await ValidateSubmittedCascadeValuesAsync(table, formCols, submitted, cancellationToken);
+        if (cascadeError is not null)
+            return Result.Failure<SaveWabTableRecordResultDto>(cascadeError);
 
         var returnCols = activeCols.Select(c => c.ColumnName).ToList();
         var insertResult = await physicalSchemaExecutor.InsertTableRecordAsync(
@@ -595,7 +893,9 @@ public sealed class WabTableDesignerService(
                 c.IsActive,
                 c.IsFilterable,
                 c.IsSortable,
-                c.IsEncrypted);
+                c.IsEncrypted,
+                c.ParentColumnName,
+                c.CascadeFilterColumn);
         }).ToList();
 
         var validationInput = orderedCols.Select(c =>
@@ -647,6 +947,163 @@ public sealed class WabTableDesignerService(
             table.IsActive,
             table.UpdatedAt ?? table.CreatedAt,
             colDtos,
-            validation);
+            validation,
+            table.IsLookup);
+    }
+
+    private async Task<WabSchema?> ResolveSchemaAsync(
+        Guid? schemaId,
+        string? createdBy,
+        CancellationToken cancellationToken)
+    {
+        if (schemaId.HasValue && schemaId.Value != Guid.Empty)
+            return await repository.GetSchemaWithConnectionAsync(schemaId.Value, cancellationToken);
+
+        if (schemaService is not null)
+        {
+            var ensured = await schemaService.EnsurePublicSchemaAsync(createdBy, cancellationToken);
+            if (ensured is { IsSuccess: true })
+            {
+                var loaded = await repository.GetSchemaWithConnectionAsync(ensured.Value.Id, cancellationToken);
+                if (loaded is not null)
+                    return loaded;
+            }
+        }
+
+        return await repository.GetSchemaByNameWithConnectionAsync("public", cancellationToken);
+    }
+
+    private static bool TryParseFkTarget(
+        string? fkReference,
+        out string schemaName,
+        out string tableName,
+        out string keyColumnName)
+    {
+        schemaName = string.Empty;
+        tableName = string.Empty;
+        keyColumnName = string.Empty;
+
+        if (string.IsNullOrWhiteSpace(fkReference))
+            return false;
+
+        var match = FkTargetRegex().Match(fkReference.Trim());
+        if (!match.Success)
+            return false;
+
+        schemaName = match.Groups[1].Value;
+        tableName = match.Groups[2].Value;
+        keyColumnName = match.Groups[3].Value;
+        return true;
+    }
+
+    private static string? ValidateCascadeConfiguration(IReadOnlyList<SaveWabColumnRequest> columns)
+    {
+        var activeFkCols = columns
+            .Where(c => c.IsActive && (c.IsForeignKey || !string.IsNullOrWhiteSpace(c.FkReference)))
+            .ToDictionary(c => c.ColumnName.Trim(), StringComparer.OrdinalIgnoreCase);
+
+        foreach (var col in columns)
+        {
+            var isFk = col.IsForeignKey || !string.IsNullOrWhiteSpace(col.FkReference);
+            var hasParent = !string.IsNullOrWhiteSpace(col.ParentColumnName);
+            var hasFilter = !string.IsNullOrWhiteSpace(col.CascadeFilterColumn);
+
+            if (!isFk)
+                continue;
+
+            if (hasParent != hasFilter)
+                return $"Column '{col.ColumnName}': both Cascade Parent Field and Target Filter Column must be specified together.";
+
+            if (!hasParent)
+                continue;
+
+            var parentName = col.ParentColumnName!.Trim();
+            var filterName = col.CascadeFilterColumn!.Trim();
+
+            if (string.Equals(parentName, col.ColumnName.Trim(), StringComparison.OrdinalIgnoreCase))
+                return $"Column '{col.ColumnName}' cannot cascade from itself.";
+
+            if (!activeFkCols.ContainsKey(parentName))
+                return $"Column '{col.ColumnName}' specifies cascade parent '{parentName}', which is not an active foreign key column on this table.";
+
+            if (!WabIdentifierRules.IsValidIdentifier(filterName, "Cascade filter column", out var idErr))
+                return $"Column '{col.ColumnName}': {idErr}";
+        }
+
+        // Cycle detection across active FK cascade edges.
+        foreach (var col in activeFkCols.Values)
+        {
+            var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { col.ColumnName.Trim() };
+            var current = col.ParentColumnName?.Trim();
+            while (!string.IsNullOrWhiteSpace(current))
+            {
+                if (!visited.Add(current))
+                    return $"Circular cascade dependency detected involving column '{current}'.";
+
+                if (!activeFkCols.TryGetValue(current, out var parentCol))
+                    break;
+
+                current = parentCol.ParentColumnName?.Trim();
+            }
+        }
+
+        return null;
+    }
+
+    private async Task<Error?> ValidateSubmittedCascadeValuesAsync(
+        WabTable table,
+        IReadOnlyList<WabColumnDto> columns,
+        IReadOnlyDictionary<string, string?> submitted,
+        CancellationToken cancellationToken)
+    {
+        var byName = columns.ToDictionary(c => c.ColumnName, StringComparer.OrdinalIgnoreCase);
+
+        foreach (var col in columns)
+        {
+            if (!col.IsForeignKey ||
+                string.IsNullOrWhiteSpace(col.ParentColumnName) ||
+                string.IsNullOrWhiteSpace(col.CascadeFilterColumn))
+            {
+                continue;
+            }
+
+            submitted.TryGetValue(col.ColumnName, out var childVal);
+            if (string.IsNullOrWhiteSpace(childVal))
+                continue;
+
+            submitted.TryGetValue(col.ParentColumnName, out var parentVal);
+            var parentDisplay = byName.TryGetValue(col.ParentColumnName, out var pCol)
+                ? pCol.DisplayName
+                : col.ParentColumnName;
+
+            if (string.IsNullOrWhiteSpace(parentVal))
+            {
+                return Error.Validation(
+                    "wab.record.cascade_parent_required",
+                    $"Please select '{parentDisplay}' before selecting '{col.DisplayName}'.");
+            }
+
+            if (!TryParseFkTarget(col.FkReference, out var refSchema, out var refTable, out var refKeyCol))
+                continue;
+
+            var matched = await physicalSchemaExecutor.HasMatchingReferenceRowAsync(
+                refSchema,
+                refTable,
+                refKeyCol,
+                childVal.Trim(),
+                col.CascadeFilterColumn,
+                parentVal.Trim(),
+                table.Schema.Connection,
+                cancellationToken);
+
+            if (matched == false)
+            {
+                return Error.Validation(
+                    "wab.record.cascade_mismatch",
+                    $"Selected '{col.DisplayName}' does not belong to the selected '{parentDisplay}'.");
+            }
+        }
+
+        return null;
     }
 }

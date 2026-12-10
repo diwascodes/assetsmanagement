@@ -52,6 +52,16 @@ public sealed class WabTableDesignerRepository(WabDbContext dbContext) : IWabTab
                 .ThenInclude(c => c.Environment)
             .FirstOrDefaultAsync(s => s.Id == schemaId, cancellationToken);
 
+    public Task<WabSchema?> GetSchemaByNameWithConnectionAsync(string schemaName, CancellationToken cancellationToken = default)
+    {
+        var normalized = schemaName.Trim().ToLowerInvariant();
+        return dbContext.Schemas
+            .AsNoTracking()
+            .Include(s => s.Connection)
+                .ThenInclude(c => c.Environment)
+            .FirstOrDefaultAsync(s => s.SchemaName.ToLower() == normalized, cancellationToken);
+    }
+
     public Task<bool> TableExistsAsync(
         Guid schemaId,
         string tableName,

@@ -133,16 +133,34 @@ else
                                     @if (col.IsForeignKey)
                                     {
                                         <span class="badge text-bg-info ms-1" title="@col.FkReference">FK</span>
+                                        if (!string.IsNullOrWhiteSpace(col.ParentColumnName) && !string.IsNullOrWhiteSpace(col.CascadeFilterColumn))
+                                        {
+                                            <span class="badge text-bg-secondary ms-1" title="Cascades from @col.ParentColumnName (@col.CascadeFilterColumn)">Cascade</span>
+                                        }
                                     }
                                     <span class="badge text-bg-light border ms-1 fw-normal">@col.DataTypeName</span>
                                 </label>
 
                                 @if (col.IsForeignKey)
                                 {
+                                    var hasCascadeParent = !string.IsNullOrWhiteSpace(col.ParentColumnName) &&
+                                                           !string.IsNullOrWhiteSpace(col.CascadeFilterColumn);
+                                    var parentDisplay = hasCascadeParent
+                                        ? (Model.FormFields.FirstOrDefault(f => string.Equals(f.ColumnName, col.ParentColumnName, StringComparison.OrdinalIgnoreCase))?.DisplayName ?? col.ParentColumnName)
+                                        : null;
                                     Model.ForeignKeyLookups.TryGetValue(col.ColumnName, out var lookupRows);
-                                    <select id="@fieldId" name="@col.ColumnName" class="form-select" @(isRequired ? "required" : "") @(!canSave ? "disabled" : "")>
-                                        <option value="">— Select @col.DisplayName —</option>
-                                        @if (lookupRows is not null)
+                                    <select id="@fieldId"
+                                            name="@col.ColumnName"
+                                            class="form-select wab-fk-select"
+                                            data-col-name="@col.ColumnName"
+                                            data-display-name="@col.DisplayName"
+                                            data-cascade-parent="@(hasCascadeParent ? col.ParentColumnName : "")"
+                                            data-parent-display="@(parentDisplay ?? "")"
+                                            data-orig-disabled="@(!canSave ? "true" : "false")"
+                                            @(isRequired ? "required" : "")
+                                            @(!canSave || hasCascadeParent ? "disabled" : "")>
+                                        <option value="">@(hasCascadeParent ? $"— Select {parentDisplay} first —" : $"— Select {col.DisplayName} —")</option>
+                                        @if (!hasCascadeParent && lookupRows is not null)
                                         {
                                             @foreach (var row in lookupRows)
                                             {
@@ -274,11 +292,26 @@ else
 }
 
 @section Scripts {
+    <partial name="_WabCascadeDropdownsScript" />
     <script>
-        document.getElementById('generatedTableSelect')?.addEventListener('change', (e) => {
-            if (e.target.value) {
-                window.location.href = `/Wab/FormDesigner?tableId=${e.target.value}`;
-            }
-        });
+        (() => {
+            document.getElementById('generatedTableSelect')?.addEventListener('change', (e) => {
+                if (e.target.value) {
+                    window.location.href = `/Wab/FormDesigner?tableId=${encodeURIComponent(e.target.value)}`;
+                }
+            });
+
+            const activeTableId = '@(Model.ActiveTable?.Id.ToString() ?? string.Empty)';
+            const cascadeApi = window.initWabCascadeDropdowns({
+                endpointBase: '/Wab/FormDesigner',
+                tableId: activeTableId,
+                selector: 'select.wab-fk-select'
+            });
+
+            const formEl = document.querySelector('select.wab-fk-select')?.closest('form');
+            formEl?.addEventListener('reset', () => {
+                window.setTimeout(() => cascadeApi?.resetAllChildren(), 0);
+            });
+        })();
     </script>
 }

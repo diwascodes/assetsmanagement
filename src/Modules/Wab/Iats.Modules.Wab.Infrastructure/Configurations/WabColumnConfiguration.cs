@@ -88,6 +88,16 @@ public sealed class WabColumnConfiguration : IEntityTypeConfiguration<WabColumn>
             .HasColumnType("character varying(200)")
             .HasMaxLength(200);
 
+        builder.Property(c => c.ParentColumnName)
+            .HasColumnName("parent_column_name")
+            .HasColumnType("character varying(63)")
+            .HasMaxLength(63);
+
+        builder.Property(c => c.CascadeFilterColumn)
+            .HasColumnName("cascade_filter_column")
+            .HasColumnType("character varying(63)")
+            .HasMaxLength(63);
+
         builder.Property(c => c.IsNullable)
             .HasColumnName("is_nullable")
             .HasColumnType("boolean")

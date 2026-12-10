@@ -48,6 +48,12 @@ public sealed class WabTableConfiguration : IEntityTypeConfiguration<WabTable>
             .HasDefaultValue("Transactional")
             .IsRequired();
 
+        builder.Property(t => t.IsLookup)
+            .HasColumnName("is_lookup")
+            .HasColumnType("boolean")
+            .HasDefaultValue(false)
+            .IsRequired();
+
         builder.Property(t => t.Description)
             .HasColumnName("description")
             .HasColumnType("character varying(1000)")

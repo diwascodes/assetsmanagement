@@ -9,6 +9,8 @@ public interface IWabTableDesignerRepository
     Task<WabTable?> GetTableDetailAsync(Guid tableId, CancellationToken cancellationToken = default);
     Task<WabTable?> GetTableForUpdateAsync(Guid tableId, CancellationToken cancellationToken = default);
     Task<WabSchema?> GetSchemaWithConnectionAsync(Guid schemaId, CancellationToken cancellationToken = default);
+    Task<WabSchema?> GetSchemaByNameWithConnectionAsync(string schemaName, CancellationToken cancellationToken = default) =>
+        Task.FromResult<WabSchema?>(null);
     Task<bool> TableExistsAsync(Guid schemaId, string tableName, Guid? excludeTableId = null, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<WabDataType>> GetDataTypesAsync(CancellationToken cancellationToken = default);
     Task AddTableAsync(WabTable table, CancellationToken cancellationToken = default);

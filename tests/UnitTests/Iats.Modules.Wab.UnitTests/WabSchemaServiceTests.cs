@@ -152,4 +152,28 @@ public class WabSchemaServiceTests
         var obj = result.Should().BeOfType<ObjectResult>().Subject;
         obj.StatusCode.Should().Be(StatusCodes.Status409Conflict);
     }
+
+    [Fact]
+    public async Task EnsurePublicSchemaAsync_WhenMissing_RegistersPublicMetadataWithoutPhysicalDdl()
+    {
+        var devEnv = WabSeedCatalog.GetEnvironments().Single(e => e.Code == "DEV");
+        var conn = new WabDatabaseConnection(devEnv.Id, "pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
+
+        var repo = new Mock<IWabSchemaRepository>();
+        var executor = new Mock<IPhysicalSchemaExecutor>();
+        var defaultConnProvider = new Mock<IWabDefaultConnectionProvider>();
+
+        repo.Setup(r => r.GetSchemasAsync(It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        repo.Setup(r => r.GetConnectionsAsync(true, It.IsAny<CancellationToken>())).ReturnsAsync([conn]);
+        repo.Setup(r => r.SchemaExistsAsync(conn.Id, "public", It.IsAny<CancellationToken>())).ReturnsAsync(false);
+
+        var sut = new WabSchemaService(repo.Object, executor.Object, defaultConnProvider.Object);
+
+        var result = await sut.EnsurePublicSchemaAsync("admin");
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value.SchemaName.Should().Be("public");
+        executor.Verify(e => e.CreateSchemaIfNotExistsAsync(It.IsAny<WabDatabaseConnection>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        repo.Verify(r => r.AddSchemaAsync(It.Is<WabSchema>(s => s.SchemaName == "public"), It.IsAny<CancellationToken>()), Times.Once);
+    }
 }

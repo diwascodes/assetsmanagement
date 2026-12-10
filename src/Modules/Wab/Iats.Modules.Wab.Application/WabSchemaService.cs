@@ -114,6 +114,42 @@ public sealed class WabSchemaService(
         return Result.Success(new CreateWabSchemaResultDto(dto, physicalCreated, message));
     }
 
+    public async Task<Result<WabSchemaItemDto>> EnsurePublicSchemaAsync(
+        string? createdBy = null,
+        CancellationToken cancellationToken = default)
+    {
+        var schemas = await GetSchemasAsync(cancellationToken);
+        var existingPublic = schemas.FirstOrDefault(s =>
+            string.Equals(s.SchemaName, "public", StringComparison.OrdinalIgnoreCase));
+        if (existingPublic is not null)
+            return Result.Success(existingPublic);
+
+        var createResult = await CreateSchemaAsync(
+            new CreateWabSchemaRequest(
+                ConnectionId: null,
+                SchemaName: "public",
+                DisplayName: "Public",
+                ApplicationModule: "General",
+                Description: "Default PostgreSQL public schema",
+                CreatePhysicalSchema: false),
+            createdBy,
+            cancellationToken);
+
+        if (createResult.IsSuccess)
+            return Result.Success(createResult.Value.Schema);
+
+        if (createResult.Error.Type == ErrorType.Conflict)
+        {
+            schemas = await GetSchemasAsync(cancellationToken);
+            existingPublic = schemas.FirstOrDefault(s =>
+                string.Equals(s.SchemaName, "public", StringComparison.OrdinalIgnoreCase));
+            if (existingPublic is not null)
+                return Result.Success(existingPublic);
+        }
+
+        return Result.Failure<WabSchemaItemDto>(createResult.Error);
+    }
+
     private async Task<WabDatabaseConnection?> TrySeedDefaultDevConnectionAsync(CancellationToken cancellationToken)
     {
         var metadata = defaultConnectionProvider.GetDefaultDevConnectionMetadata();

@@ -43,6 +43,12 @@ public sealed partial class WabTableFormDesignerUiController(
         {
             foreach (var col in formFields.Where(c => c.IsForeignKey && !string.IsNullOrWhiteSpace(c.FkReference)))
             {
+                if (!string.IsNullOrWhiteSpace(col.ParentColumnName) &&
+                    !string.IsNullOrWhiteSpace(col.CascadeFilterColumn))
+                {
+                    continue;
+                }
+
                 var match = FkTargetRegex().Match(col.FkReference!.Trim());
                 if (!match.Success)
                     continue;
@@ -71,6 +77,17 @@ public sealed partial class WabTableFormDesignerUiController(
             lookups,
             records,
             loadError));
+    }
+
+    [HttpGet("{tableId:guid}/CascadeOptions")]
+    public async Task<IActionResult> CascadeOptions(
+        Guid tableId,
+        [FromQuery] string columnName,
+        [FromQuery] string? parentValue = null,
+        CancellationToken cancellationToken = default)
+    {
+        var rows = await tableService.GetFormCascadeLookupRowsAsync(tableId, columnName, parentValue, cancellationToken);
+        return Ok(rows);
     }
 
     [HttpPost("{tableId:guid}/SaveRecord")]

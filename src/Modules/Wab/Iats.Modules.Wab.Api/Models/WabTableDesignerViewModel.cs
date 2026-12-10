@@ -10,4 +10,5 @@ public sealed record WabTableDesignerIndexViewModel(
     IReadOnlyList<WabReferenceTableOptionDto> ReferenceTables,
     string ActiveTab,
     Guid? FilterSchemaId,
-    IReadOnlyList<WabConnectionOptionDto> Connections);
+    IReadOnlyList<WabConnectionOptionDto> Connections,
+    string ActiveCategory = "main");

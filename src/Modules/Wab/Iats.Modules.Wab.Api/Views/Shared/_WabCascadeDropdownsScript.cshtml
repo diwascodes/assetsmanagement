@@ -1,0 +1,161 @@
+<script>
+    window.initWabCascadeDropdowns = function (options) {
+        const endpointBase = options?.endpointBase || '';
+        const tableId = options?.tableId || '';
+        const selector = options?.selector || 'select.wab-fk-select';
+        if (!endpointBase || !tableId) return null;
+
+        const fkSelects = Array.from(document.querySelectorAll(selector));
+        if (fkSelects.length === 0) return null;
+
+        const selectByCol = new Map();
+        const childrenByParent = new Map();
+        const controllers = new Map();
+
+        fkSelects.forEach(sel => {
+            const colName = (sel.dataset.colName || '').trim().toLowerCase();
+            if (colName) selectByCol.set(colName, sel);
+
+            const parent = (sel.dataset.cascadeParent || '').trim().toLowerCase();
+            if (!parent) return;
+            if (!childrenByParent.has(parent)) childrenByParent.set(parent, []);
+            childrenByParent.get(parent).push(sel);
+        });
+
+        const setSingleOption = (sel, text) => {
+            sel.innerHTML = '';
+            const opt = document.createElement('option');
+            opt.value = '';
+            opt.textContent = text;
+            sel.appendChild(opt);
+        };
+
+        const resetSelectToWait = (sel) => {
+            const key = (sel.dataset.colName || '').toLowerCase();
+            if (controllers.has(key)) {
+                controllers.get(key).abort();
+                controllers.delete(key);
+            }
+            const parentDisplay = sel.dataset.parentDisplay || sel.dataset.cascadeParent || 'parent';
+            setSingleOption(sel, `\u2014 Select ${parentDisplay} first \u2014`);
+            sel.value = '';
+            sel.disabled = true;
+        };
+
+        const resetDescendants = (parentColName) => {
+            const children = childrenByParent.get(parentColName.toLowerCase()) || [];
+            children.forEach(child => {
+                resetSelectToWait(child);
+                resetDescendants(child.dataset.colName || '');
+            });
+        };
+
+        const loadChildOptions = async (childSel, parentVal, selectedChildVal) => {
+            const colName = childSel.dataset.colName || '';
+            const key = colName.toLowerCase();
+            if (controllers.has(key)) {
+                controllers.get(key).abort();
+            }
+
+            if (!parentVal) {
+                resetSelectToWait(childSel);
+                return;
+            }
+
+            const ac = new AbortController();
+            controllers.set(key, ac);
+
+            const displayName = childSel.dataset.displayName || colName;
+            childSel.disabled = true;
+            setSingleOption(childSel, `Loading ${displayName}...`);
+
+            try {
+                const params = new URLSearchParams({
+                    columnName: colName,
+                    parentValue: parentVal
+                });
+                const resp = await fetch(`${endpointBase}/${encodeURIComponent(tableId)}/CascadeOptions?${params.toString()}`, {
+                    signal: ac.signal
+                });
+                if (!resp.ok) {
+                    setSingleOption(childSel, `\u2014 Failed to load ${displayName} \u2014`);
+                    return;
+                }
+
+                const rows = await resp.json();
+                if (ac.signal.aborted) return;
+
+                setSingleOption(
+                    childSel,
+                    rows.length > 0
+                        ? `\u2014 Select ${displayName} \u2014`
+                        : `\u2014 No matching ${displayName} \u2014`);
+
+                rows.forEach(r => {
+                    const opt = document.createElement('option');
+                    opt.value = r.keyValue;
+                    opt.textContent = r.displayLabel;
+                    childSel.appendChild(opt);
+                });
+
+                if (childSel.dataset.origDisabled !== 'true') {
+                    childSel.disabled = false;
+                }
+
+                if (selectedChildVal !== undefined && selectedChildVal !== null && selectedChildVal !== '') {
+                    childSel.value = String(selectedChildVal);
+                }
+            } catch (err) {
+                if (err && err.name === 'AbortError') return;
+                setSingleOption(childSel, `\u2014 Failed to load ${displayName} \u2014`);
+            } finally {
+                if (controllers.get(key) === ac) {
+                    controllers.delete(key);
+                }
+            }
+        };
+
+        fkSelects.forEach(sel => {
+            sel.addEventListener('change', () => {
+                const colName = sel.dataset.colName || '';
+                resetDescendants(colName);
+                const children = childrenByParent.get(colName.toLowerCase()) || [];
+                children.forEach(child => loadChildOptions(child, sel.value));
+            });
+        });
+
+        const resetAllChildren = () => {
+            fkSelects.forEach(sel => {
+                if (sel.dataset.cascadeParent) {
+                    resetSelectToWait(sel);
+                }
+            });
+        };
+
+        const hydrateValues = async (getValueFn) => {
+            const visited = new Set();
+            const hydrateNode = async (sel) => {
+                const colKey = (sel.dataset.colName || '').toLowerCase();
+                if (!colKey || visited.has(colKey)) return;
+
+                const parentKey = (sel.dataset.cascadeParent || '').trim().toLowerCase();
+                if (parentKey && selectByCol.has(parentKey)) {
+                    await hydrateNode(selectByCol.get(parentKey));
+                    const parentVal = selectByCol.get(parentKey).value;
+                    const ownVal = getValueFn(sel.dataset.colName || '');
+                    await loadChildOptions(sel, parentVal, ownVal);
+                } else {
+                    const ownVal = getValueFn(sel.dataset.colName || '');
+                    sel.value = ownVal ?? '';
+                }
+                visited.add(colKey);
+            };
+
+            for (const sel of fkSelects) {
+                await hydrateNode(sel);
+            }
+        };
+
+        return { resetAllChildren, hydrateValues };
+    };
+</script>

@@ -59,6 +59,7 @@
     var wabOpen = string.Equals(controller, "WabMetadataUi", StringComparison.OrdinalIgnoreCase)
         || string.Equals(controller, "WabTableDesignerUi", StringComparison.OrdinalIgnoreCase)
         || string.Equals(controller, "WabTableFormDesignerUi", StringComparison.OrdinalIgnoreCase);
+    var lookupOpen = string.Equals(controller, "WabLookupUi", StringComparison.OrdinalIgnoreCase);
 
     var accessibleDynamicModules = dynamicModules
         .Select(m => new
@@ -223,6 +224,14 @@
                                     </a>
                                 </li>
                             </ul>
+                        </li>
+
+                        <li class="nav-header">LOOKUP</li>
+                        <li class="nav-item">
+                            <a asp-controller="WabLookupUi" asp-action="Index" class="nav-link @(lookupOpen ? "active" : "")">
+                                <i class="nav-icon bi bi-list-ul"></i>
+                                <p>Lookup</p>
+                            </a>
                         </li>
                     }
 

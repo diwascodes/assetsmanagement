@@ -12,6 +12,7 @@ public sealed class WabTable : AggregateRoot
     public string DisplayName { get; private set; } = string.Empty;
     public string ApplicationModule { get; private set; } = string.Empty;
     public string TableType { get; private set; } = "Transactional";
+    public bool IsLookup { get; private set; }
     public string? Description { get; private set; }
     public bool AuditEnabled { get; private set; } = true;
     public string Status { get; private set; } = "Draft";
@@ -36,7 +37,8 @@ public sealed class WabTable : AggregateRoot
         string status = "Draft",
         string version = "v1.0",
         bool isActive = true,
-        string? createdBy = null)
+        string? createdBy = null,
+        bool isLookup = false)
     {
         if (schemaId == Guid.Empty)
             throw new ArgumentException("SchemaId cannot be empty.", nameof(schemaId));
@@ -49,7 +51,7 @@ public sealed class WabTable : AggregateRoot
 
         SchemaId = schemaId;
         TableName = normalizedTable;
-        UpdateMetadata(displayName, applicationModule, tableType, description, auditEnabled, status, version, isActive, createdBy);
+        UpdateMetadata(displayName, applicationModule, tableType, description, auditEnabled, status, version, isActive, createdBy, isLookup);
         CreatedBy = string.IsNullOrWhiteSpace(createdBy) ? null : createdBy.Trim();
     }
 
@@ -62,7 +64,8 @@ public sealed class WabTable : AggregateRoot
         string status,
         string version,
         bool isActive,
-        string? updatedBy = null)
+        string? updatedBy = null,
+        bool isLookup = false)
     {
         if (string.IsNullOrWhiteSpace(displayName))
             throw new ArgumentException("Display name cannot be empty.", nameof(displayName));
@@ -78,6 +81,7 @@ public sealed class WabTable : AggregateRoot
         DisplayName = displayName.Trim();
         ApplicationModule = applicationModule.Trim();
         TableType = tableType.Trim();
+        IsLookup = isLookup;
         Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim();
         AuditEnabled = auditEnabled;
         Status = status.Trim();

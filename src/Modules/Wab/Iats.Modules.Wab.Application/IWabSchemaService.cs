@@ -11,6 +11,11 @@ public interface IWabSchemaService
         CreateWabSchemaRequest request,
         string? createdBy = null,
         CancellationToken cancellationToken = default);
+
+    Task<Result<WabSchemaItemDto>> EnsurePublicSchemaAsync(
+        string? createdBy = null,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(Result.Failure<WabSchemaItemDto>(Error.NotFound("wab.schema.not_found", "Public schema is not available.")));
 }
 
 public interface IPhysicalSchemaExecutor
@@ -40,6 +45,35 @@ public interface IPhysicalSchemaExecutor
         CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<WabReferenceSampleRowDto>>([]);
 
+    Task<IReadOnlyList<WabReferenceSampleRowDto>> GetFilteredReferenceRowsAsync(
+        string schemaName,
+        string tableName,
+        string keyColumnName,
+        string? filterColumnName,
+        string? filterValue,
+        int limit = 200,
+        WabDatabaseConnection? connection = null,
+        CancellationToken cancellationToken = default) =>
+        GetReferenceSampleRowsAsync(schemaName, tableName, keyColumnName, limit, connection, cancellationToken);
+
+    Task<bool?> HasMatchingReferenceRowAsync(
+        string schemaName,
+        string tableName,
+        string keyColumnName,
+        string keyValue,
+        string filterColumnName,
+        string filterValue,
+        WabDatabaseConnection? connection = null,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<bool?>(null);
+
+    Task<IReadOnlyList<WabPhysicalForeignKeyDto>> GetPhysicalForeignKeyLinksAsync(
+        string schemaName,
+        string tableName,
+        WabDatabaseConnection? connection = null,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<WabPhysicalForeignKeyDto>>([]);
+
     Task<IReadOnlyList<string>?> GetExistingTableColumnsAsync(
         WabDatabaseConnection connection,
         string schemaName,
@@ -51,6 +85,17 @@ public interface IPhysicalSchemaExecutor
         WabDatabaseConnection connection,
         string schemaName,
         string tableName,
+        IReadOnlyList<(WabColumnDto Column, string? RawValue)> values,
+        IReadOnlyList<string> returnColumns,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(Result.Failure<IReadOnlyDictionary<string, string?>>(Error.Validation("wab.not_implemented", "Not implemented.")));
+
+    Task<Result<IReadOnlyDictionary<string, string?>>> UpdateTableRecordAsync(
+        WabDatabaseConnection connection,
+        string schemaName,
+        string tableName,
+        WabColumnDto keyColumn,
+        string rawKeyValue,
         IReadOnlyList<(WabColumnDto Column, string? RawValue)> values,
         IReadOnlyList<string> returnColumns,
         CancellationToken cancellationToken = default) =>
