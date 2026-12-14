@@ -11,4 +11,5 @@ public sealed record WabTableFormDesignerViewModel(
     string? LoadError,
     string? PrimaryKeyColumn = null,
     string? SelectedRecordKey = null,
-    WabParentRecordDetailDto? SelectedRecordDetail = null);
+    WabParentRecordDetailDto? SelectedRecordDetail = null,
+    IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>? ForeignKeyDisplayMaps = null);

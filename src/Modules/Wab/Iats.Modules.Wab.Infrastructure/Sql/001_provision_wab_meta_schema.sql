@@ -142,6 +142,7 @@ CREATE TABLE IF NOT EXISTS wab_meta.wab_table_master (
     application_module character varying(120)   NOT NULL,
     table_type         character varying(40)    NOT NULL DEFAULT 'Transactional',
     is_lookup          boolean                  NOT NULL DEFAULT false,
+    asset_category     character varying(30)    NULL,
     description        character varying(1000)  NULL,
     audit_enabled      boolean                  NOT NULL DEFAULT true,
     status             character varying(30)    NOT NULL DEFAULT 'Draft',

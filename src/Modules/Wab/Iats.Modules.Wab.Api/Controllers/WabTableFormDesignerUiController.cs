@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using Iats.Modules.Wab.Api.Models;
 using Iats.Modules.Wab.Application;
 using Iats.Modules.Wab.Domain;
@@ -14,9 +13,6 @@ public sealed partial class WabTableFormDesignerUiController(
     IWabTableDesignerService tableService) : Controller
 {
     private const string RecordKeyField = "__RecordKey";
-
-    [GeneratedRegex(@"^([a-z0-9_]+)\.([a-z0-9_]+)\(([^)]+)\)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex FkTargetRegex();
 
     public sealed record SaveChildRowBody(
         string ParentKeyValue,
@@ -44,6 +40,7 @@ public sealed partial class WabTableFormDesignerUiController(
 
         var formFields = ResolveFormFields(activeTable);
         var lookups = new Dictionary<string, IReadOnlyList<WabReferenceSampleRowDto>>(StringComparer.OrdinalIgnoreCase);
+        var displayMaps = new Dictionary<string, IReadOnlyDictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
         var records = new WabTableRecordsDto([], []);
         string? loadError = null;
         string? pkColumn = null;
@@ -55,33 +52,18 @@ public sealed partial class WabTableFormDesignerUiController(
             pkColumn = activeTable.Columns
                 .FirstOrDefault(c => c.IsActive && c.IsPrimaryKey)?.ColumnName;
 
-            foreach (var col in formFields.Where(c => c.IsForeignKey && !string.IsNullOrWhiteSpace(c.FkReference)))
-            {
-                if (!string.IsNullOrWhiteSpace(col.ParentColumnName) &&
-                    !string.IsNullOrWhiteSpace(col.CascadeFilterColumn))
-                {
-                    continue;
-                }
-
-                var match = FkTargetRegex().Match(col.FkReference!.Trim());
-                if (!match.Success)
-                    continue;
-
-                var rows = await tableService.GetReferenceSampleRowsAsync(
-                    match.Groups[1].Value,
-                    match.Groups[2].Value,
-                    match.Groups[3].Value,
-                    activeTable.Id,
-                    cancellationToken);
-
-                lookups[col.ColumnName] = rows;
-            }
-
             var recResult = await tableService.GetTableRecordsAsync(activeTable.Id, cancellationToken);
             if (recResult.IsSuccess)
                 records = recResult.Value;
             else
                 loadError = recResult.Error.Message;
+
+            (lookups, displayMaps) = await WabFkDisplayLookupHelper.LoadForeignKeyLookupsAsync(
+                tableService,
+                activeTable,
+                formFields,
+                records,
+                cancellationToken);
 
             if (!string.IsNullOrWhiteSpace(recordKey))
             {
@@ -107,7 +89,8 @@ public sealed partial class WabTableFormDesignerUiController(
             loadError,
             pkColumn,
             selectedKey,
-            selectedRecordDetail));
+            selectedRecordDetail,
+            displayMaps));
     }
 
     [HttpGet("{tableId:guid}/CascadeOptions")]
@@ -153,7 +136,6 @@ public sealed partial class WabTableFormDesignerUiController(
                 new SaveWabTableRecordRequest(values),
                 cancellationToken);
 
-        string? nextRecordKey = isUpdate ? recordKey!.Trim() : null;
         if (result.IsFailure)
         {
             TempData["ErrorMessage"] = result.Error.Message;
@@ -161,20 +143,9 @@ public sealed partial class WabTableFormDesignerUiController(
         else
         {
             TempData["StatusMessage"] = result.Value.Message;
-            if (!isUpdate)
-            {
-                var table = await tableService.GetTableDetailAsync(tableId, cancellationToken);
-                var pkCol = table?.Columns.FirstOrDefault(c => c.IsActive && c.IsPrimaryKey)?.ColumnName;
-                if (!string.IsNullOrWhiteSpace(pkCol) &&
-                    result.Value.SavedRow.TryGetValue(pkCol, out var savedPk) &&
-                    !string.IsNullOrWhiteSpace(savedPk))
-                {
-                    nextRecordKey = savedPk;
-                }
-            }
         }
 
-        return RedirectToAction(nameof(Index), new { tableId, recordKey = nextRecordKey });
+        return RedirectToAction(nameof(Index), new { tableId });
     }
 
     [HttpGet("{tableId:guid}/RecordDetail")]

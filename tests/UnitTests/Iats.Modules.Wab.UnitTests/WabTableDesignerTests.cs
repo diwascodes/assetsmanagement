@@ -1559,4 +1559,189 @@ public class WabTableDesignerTests
         addedAttachments.Should().HaveCount(3);
         addedAttachments.All(a => a.RecordKey == "88").Should().BeTrue();
     }
+
+    [Fact]
+    public async Task CreateDraftTableAsync_HandlesAssetCategoryForNonLookupAndClearsForLookup()
+    {
+        var env = WabSeedCatalog.GetEnvironments().Single(e => e.Code == "DEV");
+        var conn = new WabDatabaseConnection(env.Id, "pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
+        var publicSchema = new WabSchema(conn.Id, "public", "Public", "General");
+        typeof(WabSchema).GetProperty(nameof(WabSchema.Connection))!.SetValue(publicSchema, conn);
+        typeof(WabDatabaseConnection).GetProperty(nameof(WabDatabaseConnection.Environment))!.SetValue(conn, env);
+
+        var dataTypes = WabSeedCatalog.GetDataTypes();
+        WabTable? captured = null;
+
+        var repo = new Mock<IWabTableDesignerRepository>();
+        var executor = new Mock<IPhysicalSchemaExecutor>();
+
+        repo.Setup(r => r.GetSchemaByNameWithConnectionAsync("public", It.IsAny<CancellationToken>())).ReturnsAsync(publicSchema);
+        repo.Setup(r => r.TableExistsAsync(publicSchema.Id, It.IsAny<string>(), null, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        repo.Setup(r => r.GetDataTypesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(dataTypes);
+        repo.Setup(r => r.AddTableAsync(It.IsAny<WabTable>(), It.IsAny<CancellationToken>()))
+            .Callback<WabTable, CancellationToken>((t, _) =>
+            {
+                typeof(WabTable).GetProperty(nameof(WabTable.Schema))!.SetValue(t, publicSchema);
+                captured = t;
+            })
+            .Returns(Task.CompletedTask);
+        repo.Setup(r => r.GetTableDetailAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => captured);
+
+        var sut = new WabTableDesignerService(repo.Object, executor.Object);
+
+        var itResult = await sut.CreateDraftTableAsync(new CreateWabTableRequest(
+            SchemaId: null,
+            TableName: "it_asset_laptop",
+            DisplayName: "IT Asset Laptop",
+            IsLookup: false,
+            AssetCategory: WabAssetCategories.ItAssets));
+
+        itResult.IsSuccess.Should().BeTrue();
+        itResult.Value.IsLookup.Should().BeFalse();
+        itResult.Value.AssetCategory.Should().Be("IT Assets");
+
+        var nonItResult = await sut.CreateDraftTableAsync(new CreateWabTableRequest(
+            SchemaId: null,
+            TableName: "office_furniture",
+            DisplayName: "Office Furniture",
+            IsLookup: false,
+            AssetCategory: WabAssetCategories.NonItAssets));
+
+        nonItResult.IsSuccess.Should().BeTrue();
+        nonItResult.Value.AssetCategory.Should().Be("Non-IT Assets");
+
+        var optionalResult = await sut.CreateDraftTableAsync(new CreateWabTableRequest(
+            SchemaId: null,
+            TableName: "general_assets",
+            DisplayName: "General Assets",
+            IsLookup: false,
+            AssetCategory: null));
+
+        optionalResult.IsSuccess.Should().BeTrue();
+        optionalResult.Value.AssetCategory.Should().BeNull();
+
+        var lookupResult = await sut.CreateDraftTableAsync(new CreateWabTableRequest(
+            SchemaId: null,
+            TableName: "asset_status_lkp",
+            DisplayName: "Asset Statuses",
+            IsLookup: true,
+            AssetCategory: WabAssetCategories.ItAssets));
+
+        lookupResult.IsSuccess.Should().BeTrue();
+        lookupResult.Value.IsLookup.Should().BeTrue();
+        lookupResult.Value.AssetCategory.Should().BeNull();
+
+        var invalidResult = await sut.CreateDraftTableAsync(new CreateWabTableRequest(
+            SchemaId: null,
+            TableName: "bad_asset_cat",
+            DisplayName: "Bad Asset Category",
+            IsLookup: false,
+            AssetCategory: "Vehicles"));
+
+        invalidResult.IsFailure.Should().BeTrue();
+        invalidResult.Error.Code.Should().Be("wab.table.invalid_asset_category");
+    }
+
+    [Fact]
+    public async Task SaveDraftAsync_UpdatesAssetCategory_AndClearsWhenLookupEnabled()
+    {
+        var env = WabSeedCatalog.GetEnvironments().Single(e => e.Code == "DEV");
+        var conn = new WabDatabaseConnection(env.Id, "pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
+        var schema = new WabSchema(conn.Id, "public", "Public", "General");
+        typeof(WabSchema).GetProperty(nameof(WabSchema.Connection))!.SetValue(schema, conn);
+        typeof(WabDatabaseConnection).GetProperty(nameof(WabDatabaseConnection.Environment))!.SetValue(conn, env);
+
+        var table = new WabTable(schema.Id, "it_asset_laptop", "IT Asset Laptop", "General", assetCategory: WabAssetCategories.ItAssets);
+        typeof(WabTable).GetProperty(nameof(WabTable.Schema))!.SetValue(table, schema);
+
+        var dataTypes = WabSeedCatalog.GetDataTypes();
+        var repo = new Mock<IWabTableDesignerRepository>();
+        var executor = new Mock<IPhysicalSchemaExecutor>();
+
+        repo.Setup(r => r.GetTableForUpdateAsync(table.Id, It.IsAny<CancellationToken>())).ReturnsAsync(table);
+        repo.Setup(r => r.GetSchemaWithConnectionAsync(schema.Id, It.IsAny<CancellationToken>())).ReturnsAsync(schema);
+        repo.Setup(r => r.TableExistsAsync(schema.Id, "it_asset_laptop", table.Id, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        repo.Setup(r => r.GetDataTypesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(dataTypes);
+        repo.Setup(r => r.ReplaceColumnsAsync(table, It.IsAny<IReadOnlyList<WabColumn>>(), It.IsAny<CancellationToken>()))
+            .Callback<WabTable, IReadOnlyList<WabColumn>, CancellationToken>((t, cols, _) =>
+            {
+                t.Columns.Clear();
+                foreach (var c in cols) t.Columns.Add(c);
+            })
+            .Returns(Task.CompletedTask);
+        repo.Setup(r => r.GetTableDetailAsync(table.Id, It.IsAny<CancellationToken>())).ReturnsAsync(table);
+
+        var sut = new WabTableDesignerService(repo.Object, executor.Object);
+
+        var cols = new List<SaveWabColumnRequest>
+        {
+            new(null, "id", "ID", null, "BIGINT", null, null, null, true, false, null, false, true, null, "ALWAYS", true, false, true)
+        };
+
+        var toNonIt = await sut.SaveDraftAsync(table.Id, new SaveWabTableDraftRequest(
+            schema.Id, "it_asset_laptop", "IT Asset Laptop", "General", "Transactional", "Draft", null, true, cols,
+            IsLookup: false, AssetCategory: WabAssetCategories.NonItAssets), "admin");
+
+        toNonIt.IsSuccess.Should().BeTrue();
+        toNonIt.Value.AssetCategory.Should().Be("Non-IT Assets");
+
+        var toNone = await sut.SaveDraftAsync(table.Id, new SaveWabTableDraftRequest(
+            schema.Id, "it_asset_laptop", "IT Asset Laptop", "General", "Transactional", "Draft", null, true, cols,
+            IsLookup: false, AssetCategory: null), "admin");
+
+        toNone.IsSuccess.Should().BeTrue();
+        toNone.Value.AssetCategory.Should().BeNull();
+
+        var toLookup = await sut.SaveDraftAsync(table.Id, new SaveWabTableDraftRequest(
+            schema.Id, "it_asset_laptop", "IT Asset Laptop", "General", "Transactional", "Draft", null, true, cols,
+            IsLookup: true, AssetCategory: WabAssetCategories.ItAssets), "admin");
+
+        toLookup.IsSuccess.Should().BeTrue();
+        toLookup.Value.IsLookup.Should().BeTrue();
+        toLookup.Value.AssetCategory.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task WabTableFormDesignerUiController_Index_PopulatesForeignKeyDisplayMapsForGridRows()
+    {
+        var tableService = new Mock<IWabTableDesignerService>();
+        var createdId = Guid.NewGuid();
+
+        tableService.Setup(s => s.GetTablesAsync(null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([
+                new WabTableSummaryDto(createdId, Guid.NewGuid(), "public", "pg_core_dev", "DEV", "it_asset_laptop", "IT Asset Laptop", "Assets", "Transactional", "Created", "v1.0", 3, DateTimeOffset.UtcNow)
+            ]);
+
+        var detail = new WabTableDetailDto(
+            createdId, Guid.NewGuid(), "public", Guid.NewGuid(), "pg_core_dev", "DEV",
+            "it_asset_laptop", "IT Asset Laptop", "Assets", "Transactional", null, true, "Created", "v1.0", true, DateTimeOffset.UtcNow,
+            [
+                new WabColumnDto(Guid.NewGuid(), Guid.NewGuid(), "BIGINT", 1, "id", "ID", null, null, null, null, true, false, null, false, true, null, "ALWAYS", true, false, true),
+                new WabColumnDto(Guid.NewGuid(), Guid.NewGuid(), "INTEGER", 2, "location_id", "Location", null, null, null, null, false, true, "public.asset_location(id)", true, false, null, "NONE", true, true, true),
+                new WabColumnDto(Guid.NewGuid(), Guid.NewGuid(), "INTEGER", 3, "building_id", "Building", null, null, null, null, false, true, "public.asset_building(id)", true, false, null, "NONE", true, true, true, ParentColumnName: "location_id", CascadeFilterColumn: "location_id")
+            ],
+            new WabValidationResultDto(true, [], [], ""));
+
+        tableService.Setup(s => s.GetTableDetailAsync(createdId, It.IsAny<CancellationToken>())).ReturnsAsync(detail);
+        tableService.Setup(s => s.GetReferenceSampleRowsAsync("public", "asset_location", "id", createdId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new WabReferenceSampleRowDto("1", "HQ (1)")]);
+        tableService.Setup(s => s.GetReferenceSampleRowsAsync("public", "asset_building", "id", createdId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new WabReferenceSampleRowDto("10", "Main Wing (10)")]);
+        tableService.Setup(s => s.GetTableRecordsAsync(createdId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Success(new WabTableRecordsDto(
+                ["id", "location_id", "building_id"],
+                [new Dictionary<string, string?> { ["id"] = "100", ["location_id"] = "1", ["building_id"] = "10" }])));
+
+        var controller = new WabTableFormDesignerUiController(tableService.Object);
+
+        var viewResult = (await controller.Index()).Should().BeOfType<ViewResult>().Subject;
+        var model = viewResult.Model.Should().BeOfType<WabTableFormDesignerViewModel>().Subject;
+
+        model.ForeignKeyLookups.Should().ContainKey("location_id");
+        model.ForeignKeyLookups.Should().NotContainKey("building_id");
+        model.ForeignKeyDisplayMaps.Should().NotBeNull();
+        model.ForeignKeyDisplayMaps!["location_id"]["1"].Should().Be("HQ");
+        model.ForeignKeyDisplayMaps["building_id"]["10"].Should().Be("Main Wing");
+    }
 }

@@ -3,8 +3,10 @@
 @using Iats.Modules.Configuration.Application
 @using Iats.Modules.Identity.Application
 @using Iats.Modules.Wab.Application
+@using Iats.Modules.Wab.Domain
 @inject IModuleService ModuleService
 @inject IRolePermissionService RolePermissionService
+@inject IWabTableDesignerService WabTableService
 @{
     var controller = ViewContext.RouteData.Values["controller"]?.ToString();
     var action = ViewContext.RouteData.Values["action"]?.ToString();
@@ -55,10 +57,53 @@
     //     ? (isAdmin || User.HasPermission(IdentityPermissions.ManageUsers) || !hasConfiguredPermissions)
     //     : !hasConfiguredPermissions;
 
-    var assetsOpen = string.Equals(controller, "AssetsUi", StringComparison.OrdinalIgnoreCase);
+    IReadOnlyList<WabTableSummaryDto> generatedItAssetTables = [];
+    IReadOnlyList<WabTableSummaryDto> generatedNonItAssetTables = [];
+    IReadOnlyList<WabTableSummaryDto> generatedLookupTables = [];
+    if (canViewWab)
+    {
+        try
+        {
+            var wabTables = await WabTableService.GetTablesAsync();
+            var generatedTables = wabTables
+                .Where(t => string.Equals(t.Status, "Created", StringComparison.OrdinalIgnoreCase))
+                .OrderBy(t => string.IsNullOrWhiteSpace(t.DisplayName) ? t.TableName : t.DisplayName, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            var generatedMainTables = generatedTables
+                .Where(t => !t.IsLookup)
+                .ToList();
+
+            generatedItAssetTables = generatedMainTables
+                .Where(t => string.Equals(t.AssetCategory, WabAssetCategories.ItAssets, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            generatedNonItAssetTables = generatedMainTables
+                .Where(t => string.Equals(t.AssetCategory, WabAssetCategories.NonItAssets, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            generatedLookupTables = generatedTables
+                .Where(t => t.IsLookup)
+                .ToList();
+        }
+        catch
+        {
+            // Keep layout rendering resilient if WAB metadata tables are not yet initialized.
+        }
+    }
+
+    var currentTableIdStr = ViewContext.HttpContext.Request.Query["tableId"].ToString();
+    Guid.TryParse(currentTableIdStr, out var currentTableId);
+    var isFormDesignerPage = string.Equals(controller, "WabTableFormDesignerUi", StringComparison.OrdinalIgnoreCase);
+
+    var itAssetsOpen = isFormDesignerPage && generatedItAssetTables.Any(t => t.Id == currentTableId);
+    var nonItAssetsOpen = isFormDesignerPage && generatedNonItAssetTables.Any(t => t.Id == currentTableId);
+    var assetsOpen = string.Equals(controller, "AssetsUi", StringComparison.OrdinalIgnoreCase)
+        || itAssetsOpen
+        || nonItAssetsOpen;
     var wabOpen = string.Equals(controller, "WabMetadataUi", StringComparison.OrdinalIgnoreCase)
         || string.Equals(controller, "WabTableDesignerUi", StringComparison.OrdinalIgnoreCase)
-        || string.Equals(controller, "WabTableFormDesignerUi", StringComparison.OrdinalIgnoreCase);
+        || (isFormDesignerPage && !itAssetsOpen && !nonItAssetsOpen);
     var lookupOpen = string.Equals(controller, "WabLookupUi", StringComparison.OrdinalIgnoreCase);
 
     var accessibleDynamicModules = dynamicModules
@@ -82,6 +127,7 @@
 
     <link rel="stylesheet" href="~/lib/bootstrap-icons/font/bootstrap-icons.min.css" />
     <link rel="stylesheet" href="~/lib/admin-lte/css/adminlte.min.css" />
+    <link rel="stylesheet" href="~/lib/tabulator/tabulator_bootstrap5.min.css" />
     <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
     @await RenderSectionAsync("Styles", required: false)
 </head>
@@ -154,7 +200,7 @@
                         </a>
                     </li>
 
-                    @if (canViewAssets || canAddAsset)
+                    @if (canViewAssets || canAddAsset || canViewWab)
                     {
                         <li class="nav-header">CATALOG</li>
                         <li class="nav-item @(assetsOpen ? "menu-open" : "")">
@@ -163,23 +209,46 @@
                                 <p>Assets <i class="nav-arrow bi bi-chevron-right"></i></p>
                             </a>
                             <ul class="nav nav-treeview">
-                                @if (canViewAssets)
+                                @if (canViewWab)
                                 {
-                                    <li class="nav-item">
-                                        <a asp-controller="AssetsUi" asp-action="Index" class="nav-link @Active("AssetsUi", "Index")">
-                                            <i class="nav-icon bi bi-circle"></i>
-                                            <p>All Assets</p>
-                                        </a>
-                                    </li>
-                                }
-                                @if (canAddAsset)
-                                {
-                                    <li class="nav-item">
-                                        <a asp-controller="AssetsUi" asp-action="Create" class="nav-link @Active("AssetsUi", "Create")">
-                                            <i class="nav-icon bi bi-circle"></i>
-                                            <p>Create Asset</p>
-                                        </a>
-                                    </li>
+                                    var assetGroups = new[]
+                                    {
+                                        (Title: "IT Asset", Icon: "bi-pc-display", IsOpen: itAssetsOpen, EmptyText: "No IT Asset tables", Tables: generatedItAssetTables),
+                                        (Title: "Non-IT Asset", Icon: "bi-building", IsOpen: nonItAssetsOpen, EmptyText: "No Non-IT Asset tables", Tables: generatedNonItAssetTables)
+                                    };
+                                    foreach (var grp in assetGroups)
+                                    {
+                                        <li class="nav-item @(grp.IsOpen ? "menu-open" : "")">
+                                            <a href="#" class="nav-link @(grp.IsOpen ? "active" : "")">
+                                                <i class="nav-icon bi @grp.Icon"></i>
+                                                <p>@grp.Title <i class="nav-arrow bi bi-chevron-right"></i></p>
+                                            </a>
+                                            <ul class="nav nav-treeview">
+                                                @if (grp.Tables.Count == 0)
+                                                {
+                                                    <li class="nav-item">
+                                                        <span class="nav-link text-muted small disabled" aria-disabled="true">
+                                                            <i class="nav-icon bi bi-circle"></i>
+                                                            <p>@grp.EmptyText</p>
+                                                        </span>
+                                                    </li>
+                                                }
+                                                else
+                                                {
+                                                    @foreach (var tbl in grp.Tables)
+                                                    {
+                                                        var isTblActive = isFormDesignerPage && currentTableId == tbl.Id;
+                                                        <li class="nav-item">
+                                                            <a asp-controller="WabTableFormDesignerUi" asp-action="Index" asp-route-tableId="@tbl.Id" class="nav-link @(isTblActive ? "active" : "")">
+                                                                <i class="nav-icon bi bi-circle"></i>
+                                                                <p>@(string.IsNullOrWhiteSpace(tbl.DisplayName) ? tbl.TableName : tbl.DisplayName)</p>
+                                                            </a>
+                                                        </li>
+                                                    }
+                                                }
+                                            </ul>
+                                        </li>
+                                    }
                                 }
                             </ul>
                         </li>
@@ -227,11 +296,35 @@
                         </li>
 
                         <li class="nav-header">LOOKUP</li>
-                        <li class="nav-item">
-                            <a asp-controller="WabLookupUi" asp-action="Index" class="nav-link @(lookupOpen ? "active" : "")">
+                        <li class="nav-item @(lookupOpen ? "menu-open" : "")">
+                            <a href="#" class="nav-link @(lookupOpen ? "active" : "")">
                                 <i class="nav-icon bi bi-list-ul"></i>
-                                <p>Lookup</p>
+                                <p>Lookup <i class="nav-arrow bi bi-chevron-right"></i></p>
                             </a>
+                            <ul class="nav nav-treeview">
+                                @if (generatedLookupTables.Count == 0)
+                                {
+                                    <li class="nav-item">
+                                        <span class="nav-link text-muted small disabled" aria-disabled="true">
+                                            <i class="nav-icon bi bi-circle"></i>
+                                            <p>No Lookup tables</p>
+                                        </span>
+                                    </li>
+                                }
+                                else
+                                {
+                                    @foreach (var tbl in generatedLookupTables)
+                                    {
+                                        var isLkpActive = lookupOpen && currentTableId == tbl.Id;
+                                        <li class="nav-item">
+                                            <a asp-controller="WabLookupUi" asp-action="Index" asp-route-tableId="@tbl.Id" class="nav-link @(isLkpActive ? "active" : "")">
+                                                <i class="nav-icon bi bi-circle"></i>
+                                                <p>@(string.IsNullOrWhiteSpace(tbl.DisplayName) ? tbl.TableName : tbl.DisplayName)</p>
+                                            </a>
+                                        </li>
+                                    }
+                                }
+                            </ul>
                         </li>
                     }
 
@@ -364,6 +457,7 @@
 <script src="~/lib/jquery/dist/jquery.min.js"></script>
 <script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
 <script src="~/lib/admin-lte/js/adminlte.min.js"></script>
+<script src="~/lib/tabulator/tabulator.min.js"></script>
 <script src="~/js/site.js" asp-append-version="true"></script>
 @await RenderSectionAsync("Scripts", required: false)
 </body>

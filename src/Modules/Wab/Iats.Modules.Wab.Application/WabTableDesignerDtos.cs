@@ -14,7 +14,8 @@ public sealed record WabTableSummaryDto(
     string Version,
     int ColumnCount,
     DateTimeOffset UpdatedOrCreatedAt,
-    bool IsLookup = false);
+    bool IsLookup = false,
+    string? AssetCategory = null);
 
 public sealed record WabColumnDto(
     Guid Id,
@@ -65,7 +66,8 @@ public sealed record WabTableDetailDto(
     IReadOnlyList<WabColumnDto> Columns,
     WabValidationResultDto Validation,
     bool IsLookup = false,
-    IReadOnlyList<WabChildSectionDto>? ChildSections = null);
+    IReadOnlyList<WabChildSectionDto>? ChildSections = null,
+    string? AssetCategory = null);
 
 public sealed record WabReferenceColumnOptionDto(
     string ColumnName,
@@ -89,7 +91,8 @@ public sealed record CreateWabTableRequest(
     string? TableType = "Transactional",
     string? Description = null,
     bool AuditEnabled = true,
-    bool IsLookup = false);
+    bool IsLookup = false,
+    string? AssetCategory = null);
 
 public sealed record SaveWabColumnRequest(
     Guid? Id,
@@ -128,7 +131,8 @@ public sealed record SaveWabTableDraftRequest(
     string? Description,
     bool AuditEnabled,
     IReadOnlyList<SaveWabColumnRequest> Columns,
-    bool IsLookup = false);
+    bool IsLookup = false,
+    string? AssetCategory = null);
 
 public sealed record WabValidationResultDto(
     bool IsValid,

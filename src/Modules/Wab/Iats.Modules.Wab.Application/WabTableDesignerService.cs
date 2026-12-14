@@ -43,7 +43,8 @@ public sealed partial class WabTableDesignerService(
                 t.Version,
                 t.Columns.Count,
                 t.UpdatedAt ?? t.CreatedAt,
-                t.IsLookup))
+                t.IsLookup,
+                t.AssetCategory))
             .ToList();
     }
 
@@ -302,6 +303,9 @@ public sealed partial class WabTableDesignerService(
         if (string.IsNullOrWhiteSpace(request.DisplayName))
             return Result.Failure<WabTableDetailDto>(Error.Validation("wab.table.display_name_required", "Display name is required."));
 
+        if (!TryResolveAssetCategory(request.IsLookup, request.AssetCategory, out var resolvedAssetCategory, out var assetCatErr))
+            return Result.Failure<WabTableDetailDto>(assetCatErr!);
+
         var schema = await ResolveSchemaAsync(request.SchemaId, createdBy, cancellationToken);
         if (schema is null)
             return Result.Failure<WabTableDetailDto>(Error.NotFound("wab.schema.not_found", "Selected schema was not found."));
@@ -339,7 +343,8 @@ public sealed partial class WabTableDesignerService(
             version: "v1.0",
             isActive: true,
             createdBy: createdBy,
-            isLookup: request.IsLookup);
+            isLookup: request.IsLookup,
+            assetCategory: resolvedAssetCategory);
 
         var defaultPk = new WabColumn(
             table.Id,
@@ -385,6 +390,9 @@ public sealed partial class WabTableDesignerService(
 
         if (string.IsNullOrWhiteSpace(request.DisplayName))
             return Result.Failure<WabTableDetailDto>(Error.Validation("wab.table.display_name_required", "Display name is required."));
+
+        if (!TryResolveAssetCategory(request.IsLookup, request.AssetCategory, out var resolvedAssetCategory, out var assetCatErr))
+            return Result.Failure<WabTableDetailDto>(assetCatErr!);
 
         var targetSchemaId = request.SchemaId.HasValue && request.SchemaId.Value != Guid.Empty
             ? request.SchemaId.Value
@@ -478,7 +486,8 @@ public sealed partial class WabTableDesignerService(
             table.Version,
             isActive: true,
             updatedBy: updatedBy,
-            isLookup: request.IsLookup);
+            isLookup: request.IsLookup,
+            assetCategory: resolvedAssetCategory);
 
         var newColumns = new List<WabColumn>(request.Columns.Count);
         for (var i = 0; i < request.Columns.Count; i++)
@@ -989,7 +998,36 @@ public sealed partial class WabTableDesignerService(
             colDtos,
             validation,
             table.IsLookup,
-            childSections);
+            childSections,
+            table.AssetCategory);
+    }
+
+    private static bool TryResolveAssetCategory(
+        bool isLookup,
+        string? rawAssetCategory,
+        out string? resolved,
+        out Error? error)
+    {
+        if (isLookup || string.IsNullOrWhiteSpace(rawAssetCategory))
+        {
+            resolved = null;
+            error = null;
+            return true;
+        }
+
+        var normalized = WabAssetCategories.Normalize(rawAssetCategory);
+        if (normalized is null || !WabAssetCategories.All.Contains(normalized))
+        {
+            resolved = null;
+            error = Error.Validation(
+                "wab.table.invalid_asset_category",
+                "Asset category must be 'IT Assets' or 'Non-IT Assets'.");
+            return false;
+        }
+
+        resolved = normalized;
+        error = null;
+        return true;
     }
 
     private static WabChildSectionDto MapChildSectionDto(

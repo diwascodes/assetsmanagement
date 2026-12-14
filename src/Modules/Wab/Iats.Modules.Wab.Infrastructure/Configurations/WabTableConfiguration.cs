@@ -54,6 +54,11 @@ public sealed class WabTableConfiguration : IEntityTypeConfiguration<WabTable>
             .HasDefaultValue(false)
             .IsRequired();
 
+        builder.Property(t => t.AssetCategory)
+            .HasColumnName("asset_category")
+            .HasColumnType("character varying(30)")
+            .HasMaxLength(30);
+
         builder.Property(t => t.Description)
             .HasColumnName("description")
             .HasColumnType("character varying(1000)")

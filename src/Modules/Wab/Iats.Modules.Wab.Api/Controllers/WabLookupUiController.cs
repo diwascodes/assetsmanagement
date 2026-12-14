@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using Iats.Modules.Wab.Api.Models;
 using Iats.Modules.Wab.Application;
 using Iats.Modules.Wab.Domain;
@@ -14,9 +13,6 @@ public sealed partial class WabLookupUiController(
     IWabTableDesignerService tableService) : Controller
 {
     private const string RecordKeyField = "__RecordKey";
-
-    [GeneratedRegex(@"^([a-z0-9_]+)\.([a-z0-9_]+)\(([^)]+)\)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex FkTargetRegex();
 
     [HttpGet("")]
     public async Task<IActionResult> Index(
@@ -38,6 +34,7 @@ public sealed partial class WabLookupUiController(
 
         var formFields = ResolveFormFields(activeTable);
         var lookups = new Dictionary<string, IReadOnlyList<WabReferenceSampleRowDto>>(StringComparer.OrdinalIgnoreCase);
+        var displayMaps = new Dictionary<string, IReadOnlyDictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
         var records = new WabTableRecordsDto([], []);
         string? loadError = null;
         string? pkColumn = null;
@@ -47,33 +44,18 @@ public sealed partial class WabLookupUiController(
             pkColumn = activeTable.Columns
                 .FirstOrDefault(c => c.IsActive && c.IsPrimaryKey)?.ColumnName;
 
-            foreach (var col in formFields.Where(c => c.IsForeignKey && !string.IsNullOrWhiteSpace(c.FkReference)))
-            {
-                if (!string.IsNullOrWhiteSpace(col.ParentColumnName) &&
-                    !string.IsNullOrWhiteSpace(col.CascadeFilterColumn))
-                {
-                    continue;
-                }
-
-                var match = FkTargetRegex().Match(col.FkReference!.Trim());
-                if (!match.Success)
-                    continue;
-
-                var rows = await tableService.GetReferenceSampleRowsAsync(
-                    match.Groups[1].Value,
-                    match.Groups[2].Value,
-                    match.Groups[3].Value,
-                    activeTable.Id,
-                    cancellationToken);
-
-                lookups[col.ColumnName] = rows;
-            }
-
             var recResult = await tableService.GetLookupRecordsAsync(activeTable.Id, cancellationToken);
             if (recResult.IsSuccess)
                 records = recResult.Value;
             else
                 loadError = recResult.Error.Message;
+
+            (lookups, displayMaps) = await WabFkDisplayLookupHelper.LoadForeignKeyLookupsAsync(
+                tableService,
+                activeTable,
+                formFields,
+                records,
+                cancellationToken);
         }
 
         return View("Index", new WabLookupIndexViewModel(
@@ -83,7 +65,8 @@ public sealed partial class WabLookupUiController(
             lookups,
             records,
             pkColumn,
-            loadError));
+            loadError,
+            displayMaps));
     }
 
     [HttpGet("{tableId:guid}/CascadeOptions")]

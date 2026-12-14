@@ -132,7 +132,12 @@
             <div id="headerTableSubtitle" class="small text-muted">
                 @if (Model.ActiveTable is not null)
                 {
-                    @Model.ActiveTable.DisplayName <text>&bull;</text> @(string.IsNullOrWhiteSpace(Model.ActiveTable.Description) ? "No description" : Model.ActiveTable.Description)
+                    @Model.ActiveTable.DisplayName
+                    if (!Model.ActiveTable.IsLookup && !string.IsNullOrWhiteSpace(Model.ActiveTable.AssetCategory))
+                    {
+                        <text> &bull; @Model.ActiveTable.AssetCategory</text>
+                    }
+                    <text> &bull; </text>@(string.IsNullOrWhiteSpace(Model.ActiveTable.Description) ? "No description" : Model.ActiveTable.Description)
                 }
             </div>
         </div>
@@ -176,9 +181,8 @@
 @if (canDesign)
 {
     <div class="modal fade" id="newTableModal" tabindex="-1" aria-labelledby="newTableModalLabel" aria-hidden="true">
-        <div class="modal-dialog modal-lg">
-            <div class="modal-content">
-                <form id="newTableForm">
+        <div class="modal-dialog modal-lg modal-dialog-scrollable">
+            <form id="newTableForm" class="modal-content">
                     <div class="modal-header">
                         <h5 class="modal-title" id="newTableModalLabel">
                             <i class="bi bi-table me-2"></i>Create New Table Definition
@@ -197,14 +201,23 @@
                                 <label for="newTblDisplayName" class="form-label">Display Name <span class="text-danger">*</span></label>
                                 <input id="newTblDisplayName" name="displayName" class="form-control" placeholder="Sales Orders" maxlength="150" required />
                             </div>
-                            <div class="col-12">
-                                <div class="form-check">
+                            <div class="col-md-6">
+                                <div class="form-check mt-md-4 pt-md-1">
                                     <input id="newTblIsLookup" name="isLookup" class="form-check-input" type="checkbox" />
                                     <label class="form-check-label fw-semibold" for="newTblIsLookup">
                                         Is Lookup Table
                                     </label>
                                     <div class="form-text">Check this for a Lookup table; leave unchecked for a Main table.</div>
                                 </div>
+                            </div>
+                            <div class="col-md-6">
+                                <label for="newTblAssetCategory" class="form-label">Asset Type</label>
+                                <select id="newTblAssetCategory" name="assetCategory" class="form-select">
+                                    <option value="">-- None --</option>
+                                    <option value="IT Assets">IT Assets</option>
+                                    <option value="Non-IT Assets">Non-IT Assets</option>
+                                </select>
+                                <div class="form-text">Optional. Disabled when Is Lookup Table is selected.</div>
                             </div>
                             <div class="col-12">
                                 <label for="newTblDesc" class="form-label">Description</label>
@@ -218,17 +231,15 @@
                             <i class="bi bi-check-lg me-1"></i> Create Draft Table
                         </button>
                     </div>
-                </form>
-            </div>
+            </form>
         </div>
     </div>
 }
 
 <!-- Modal: Column Properties & Foreign Key Relationship -->
 <div class="modal fade" id="colPropsModal" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-lg">
-        <div class="modal-content">
-            <form id="colPropsForm">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <form id="colPropsForm" class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title" id="colPropsModalTitle">Column Properties</h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
@@ -383,16 +394,14 @@
                     <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
                     <button type="submit" class="btn btn-primary">Apply Changes</button>
                 </div>
-            </form>
-        </div>
+        </form>
     </div>
 </div>
 
 <!-- Modal: Add FK Relationship -->
 <div class="modal fade" id="addFkModal" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog">
-        <div class="modal-content">
-            <form id="addFkForm">
+    <div class="modal-dialog modal-dialog-scrollable">
+        <form id="addFkForm" class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title"><i class="bi bi-diagram-2 me-2"></i>Add Foreign Key Relationship</h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
@@ -453,16 +462,14 @@
                     <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
                     <button type="submit" class="btn btn-primary">Link Relationship</button>
                 </div>
-            </form>
-        </div>
+        </form>
     </div>
 </div>
 
 <!-- Modal: Add / Edit 1-to-Many Child Section -->
 <div class="modal fade" id="childSectionModal" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-lg">
-        <div class="modal-content">
-            <form id="childSectionForm">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <form id="childSectionForm" class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title" id="childSectionModalTitle"><i class="bi bi-diagram-3 me-2"></i>Add 1-to-Many Child Section</h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
@@ -557,14 +564,13 @@
                     <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
                     <button type="submit" class="btn btn-primary" id="btnSaveChildSection">Save 1-to-Many Section</button>
                 </div>
-            </form>
-        </div>
+        </form>
     </div>
 </div>
 
 <!-- Modal: Auto-Generated WAB UI Preview (Grid + Form) -->
 <div class="modal fade" id="uiPreviewModal" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-xl">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
         <div class="modal-content">
             <div class="modal-header">
                 <h5 class="modal-title" id="uiPreviewModalTitle">Auto-Generated WAB End-User UI Preview</h5>
@@ -580,7 +586,7 @@
 
 <!-- Modal: Execute DDL Confirmation -->
 <div class="modal fade" id="executeDdlModal" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-lg">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
         <div class="modal-content">
             <div class="modal-header">
                 <h5 class="modal-title"><i class="bi bi-database-check me-2"></i>Confirm Safe DDL Execution via Npgsql</h5>
@@ -779,9 +785,10 @@
             const updateHeaderSummary = (t) => {
                 const schemaObj = state.schemas.find(s => s.id === t.schemaId);
                 const schemaName = schemaObj ? schemaObj.schemaName : t.schemaName;
+                const assetCat = !t.isLookup && t.assetCategory ? ` \u2022 ${t.assetCategory}` : '';
                 document.getElementById('headerTableName').textContent = `${schemaName}.${t.tableName}`;
                 document.getElementById('headerTableSubtitle').textContent =
-                    `${t.displayName} \u2022 ${t.description || 'No description'}${state.dirty ? ' (unsaved changes)' : ''}`;
+                    `${t.displayName}${assetCat} \u2022 ${t.description || 'No description'}${state.dirty ? ' (unsaved changes)' : ''}`;
             };
 
             const renderValidationSummaryHtml = (t, validation) => {
@@ -812,6 +819,7 @@
                     entry.applicationModule = t.applicationModule;
                     entry.tableType = t.tableType;
                     entry.isLookup = !!t.isLookup;
+                    entry.assetCategory = t.isLookup ? null : (t.assetCategory || null);
                     entry.status = t.status;
                     entry.columnCount = t.columns.length;
                 }
@@ -1015,9 +1023,17 @@
                                                 ${['Draft', 'Pending Review', 'Approved', 'Execution Pending', 'Created', 'Failed', 'Modified', 'Deprecated'].map(st => `<option value="${st}" ${t.status === st ? 'selected' : ''}>${st}</option>`).join('')}
                                             </select>
                                         </div>
-                                        <div class="col-12">
+                                        <div class="col-md-8">
                                             <label class="form-label form-label-sm mb-1">Business Description</label>
                                             <textarea id="genDescription" class="form-control form-control-sm" rows="2" ${canEdit ? '' : 'disabled'}>${esc(t.description || '')}</textarea>
+                                        </div>
+                                        <div class="col-md-4">
+                                            <label class="form-label form-label-sm mb-1" for="genAssetCategory">Asset Type</label>
+                                            <select id="genAssetCategory" class="form-select form-select-sm" ${canEdit && !t.isLookup ? '' : 'disabled'}>
+                                                <option value="" ${!t.assetCategory ? 'selected' : ''}>None</option>
+                                                <option value="IT Assets" ${t.assetCategory === 'IT Assets' ? 'selected' : ''}>IT Assets</option>
+                                                <option value="Non-IT Assets" ${t.assetCategory === 'Non-IT Assets' ? 'selected' : ''}>Non-IT Assets</option>
+                                            </select>
                                         </div>
                                         <div class="col-12 pt-1 d-flex flex-wrap gap-4">
                                             <div class="form-check form-switch mb-0">
@@ -1381,8 +1397,20 @@
                     t.auditEnabled = e.target.checked;
                     markDirtyAndRefresh();
                 });
+                document.getElementById('genAssetCategory')?.addEventListener('change', (e) => {
+                    t.assetCategory = e.target.value || null;
+                    markDirtyAndRefresh();
+                });
                 document.getElementById('genIsLookup')?.addEventListener('change', (e) => {
                     t.isLookup = e.target.checked;
+                    const assetSel = document.getElementById('genAssetCategory');
+                    if (assetSel) {
+                        assetSel.disabled = !state.canDesign || t.isLookup;
+                        if (t.isLookup) {
+                            t.assetCategory = null;
+                            assetSel.value = '';
+                        }
+                    }
                     markDirtyAndRefresh();
                 });
 
@@ -2481,6 +2509,7 @@
                     description: t.description,
                     auditEnabled: !!t.auditEnabled,
                     isLookup: !!t.isLookup,
+                    assetCategory: t.isLookup ? null : (t.assetCategory || null),
                     columns: t.columns.map(c => ({
                         id: c.id || null,
                         columnName: c.columnName,
@@ -2622,9 +2651,25 @@
                 });
             });
 
+            const syncNewTableAssetCategoryState = () => {
+                const chk = document.getElementById('newTblIsLookup');
+                const sel = document.getElementById('newTblAssetCategory');
+                if (!sel) return;
+                const isLookup = !!chk?.checked;
+                sel.disabled = isLookup;
+                if (isLookup) {
+                    sel.value = '';
+                }
+            };
+
+            document.getElementById('newTblIsLookup')?.addEventListener('change', syncNewTableAssetCategoryState);
+
             document.getElementById('newTableModal')?.addEventListener('show.bs.modal', () => {
                 const chk = document.getElementById('newTblIsLookup');
                 if (chk) chk.checked = state.categoryTab === 'lookup';
+                const assetSel = document.getElementById('newTblAssetCategory');
+                if (assetSel) assetSel.value = '';
+                syncNewTableAssetCategoryState();
                 document.getElementById('newTableError')?.classList.add('d-none');
             });
 
@@ -2645,13 +2690,18 @@
                 errEl.classList.add('d-none');
 
                 const fd = new FormData(e.target);
+                const isLookup = !!document.getElementById('newTblIsLookup')?.checked;
+                const assetCategory = !isLookup
+                    ? ((document.getElementById('newTblAssetCategory')?.value || '').trim() || null)
+                    : null;
                 const payload = {
                     schemaId: getDefaultPublicSchemaId(),
                     tableName: (fd.get('tableName') || '').toString().trim(),
                     displayName: (fd.get('displayName') || '').toString().trim(),
                     description: (fd.get('description') || '').toString().trim(),
                     auditEnabled: true,
-                    isLookup: !!document.getElementById('newTblIsLookup')?.checked
+                    isLookup,
+                    assetCategory
                 };
 
                 const btn = document.getElementById('btnCreateTableSubmit');

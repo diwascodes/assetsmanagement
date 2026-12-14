@@ -3,6 +3,47 @@ using Iats.SharedKernel;
 namespace Iats.Modules.Wab.Domain;
 
 /// <summary>
+/// Supported asset classification categories for non-lookup <see cref="WabTable"/> definitions.
+/// </summary>
+public static class WabAssetCategories
+{
+    public const string ItAssets = "IT Assets";
+    public const string NonItAssets = "Non-IT Assets";
+
+    public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        ItAssets,
+        NonItAssets
+    };
+
+    public static string? Normalize(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return null;
+
+        var trimmed = value.Trim();
+        if (string.Equals(trimmed, ItAssets, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(trimmed, "IT", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(trimmed, "IT Asset", StringComparison.OrdinalIgnoreCase))
+        {
+            return ItAssets;
+        }
+
+        if (string.Equals(trimmed, NonItAssets, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(trimmed, "Non-IT", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(trimmed, "Non IT", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(trimmed, "Non IT Assets", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(trimmed, "Non-IT Asset", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(trimmed, "Non IT Asset", StringComparison.OrdinalIgnoreCase))
+        {
+            return NonItAssets;
+        }
+
+        return trimmed;
+    }
+}
+
+/// <summary>
 /// Represents a managed PostgreSQL table definition persisted in <c>wab_meta.wab_table_master</c>.
 /// </summary>
 public sealed class WabTable : AggregateRoot
@@ -13,6 +54,7 @@ public sealed class WabTable : AggregateRoot
     public string ApplicationModule { get; private set; } = string.Empty;
     public string TableType { get; private set; } = "Transactional";
     public bool IsLookup { get; private set; }
+    public string? AssetCategory { get; private set; }
     public string? Description { get; private set; }
     public bool AuditEnabled { get; private set; } = true;
     public string Status { get; private set; } = "Draft";
@@ -39,7 +81,8 @@ public sealed class WabTable : AggregateRoot
         string version = "v1.0",
         bool isActive = true,
         string? createdBy = null,
-        bool isLookup = false)
+        bool isLookup = false,
+        string? assetCategory = null)
     {
         if (schemaId == Guid.Empty)
             throw new ArgumentException("SchemaId cannot be empty.", nameof(schemaId));
@@ -52,7 +95,7 @@ public sealed class WabTable : AggregateRoot
 
         SchemaId = schemaId;
         TableName = normalizedTable;
-        UpdateMetadata(displayName, applicationModule, tableType, description, auditEnabled, status, version, isActive, createdBy, isLookup);
+        UpdateMetadata(displayName, applicationModule, tableType, description, auditEnabled, status, version, isActive, createdBy, isLookup, assetCategory);
         CreatedBy = string.IsNullOrWhiteSpace(createdBy) ? null : createdBy.Trim();
     }
 
@@ -66,7 +109,8 @@ public sealed class WabTable : AggregateRoot
         string version,
         bool isActive,
         string? updatedBy = null,
-        bool isLookup = false)
+        bool isLookup = false,
+        string? assetCategory = null)
     {
         if (string.IsNullOrWhiteSpace(displayName))
             throw new ArgumentException("Display name cannot be empty.", nameof(displayName));
@@ -83,6 +127,17 @@ public sealed class WabTable : AggregateRoot
         ApplicationModule = applicationModule.Trim();
         TableType = tableType.Trim();
         IsLookup = isLookup;
+        if (isLookup || string.IsNullOrWhiteSpace(assetCategory))
+        {
+            AssetCategory = null;
+        }
+        else
+        {
+            var normalizedCategory = WabAssetCategories.Normalize(assetCategory);
+            if (normalizedCategory is null || !WabAssetCategories.All.Contains(normalizedCategory))
+                throw new ArgumentException("Asset category must be 'IT Assets' or 'Non-IT Assets'.", nameof(assetCategory));
+            AssetCategory = normalizedCategory;
+        }
         Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim();
         AuditEnabled = auditEnabled;
         Status = status.Trim();

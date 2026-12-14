@@ -1,0 +1,170 @@
+<script>
+    window.initWabTabulatorGrid = function (options) {
+        const container = typeof options?.container === 'string'
+            ? document.querySelector(options.container)
+            : options?.container;
+        if (!container || typeof window.Tabulator !== 'function') return null;
+
+        const gridColumns = Array.isArray(options?.gridColumns) ? options.gridColumns : [];
+        const rawRows = Array.isArray(options?.rows) ? options.rows : [];
+        const columnDefs = Array.isArray(options?.columnDefs) ? options.columnDefs : [];
+        const fkDisplayMaps = options?.fkDisplayMaps || {};
+        const pkColumn = options?.pkColumn || '';
+        const canEdit = !!options?.canEdit && !!pkColumn;
+        const emptyMessage = options?.emptyMessage || 'No records found.';
+        const onEdit = typeof options?.onEdit === 'function' ? options.onEdit : null;
+
+        if (gridColumns.length === 0) {
+            container.innerHTML = '<div class="text-center text-muted py-4">No columns configured for display.</div>';
+            return null;
+        }
+
+        const metaByName = new Map();
+        columnDefs.forEach(c => {
+            if (c?.columnName) metaByName.set(String(c.columnName).toLowerCase(), c);
+        });
+
+        const fkMapByCol = new Map();
+        Object.keys(fkDisplayMaps).forEach(k => {
+            const inner = new Map();
+            const mapObj = fkDisplayMaps[k] || {};
+            Object.keys(mapObj).forEach(idKey => {
+                inner.set(String(idKey).toLowerCase(), mapObj[idKey]);
+            });
+            fkMapByCol.set(k.toLowerCase(), inner);
+        });
+
+        const getCaseInsensitiveVal = (obj, colName) => {
+            if (!obj || !colName) return null;
+            if (Object.prototype.hasOwnProperty.call(obj, colName)) return obj[colName];
+            const found = Object.keys(obj).find(k => k.toLowerCase() === colName.toLowerCase());
+            return found ? obj[found] : null;
+        };
+
+        const resolveCellDisplay = (colName, rawVal) => {
+            if (rawVal === null || rawVal === undefined) return '';
+            const rawStr = String(rawVal);
+            if (!rawStr) return '';
+            const map = fkMapByCol.get(colName.toLowerCase());
+            if (map) {
+                const mapped = map.get(rawStr.toLowerCase());
+                if (mapped !== undefined && mapped !== null && mapped !== '') {
+                    return String(mapped);
+                }
+            }
+            return rawStr;
+        };
+
+        const tableData = rawRows.map((row, idx) => {
+            const entry = { __rowIndex: idx, __rawRow: row };
+            gridColumns.forEach(colName => {
+                const rawVal = getCaseInsensitiveVal(row, colName);
+                entry[colName] = resolveCellDisplay(colName, rawVal);
+            });
+            return entry;
+        });
+
+        const numericTypes = new Set(['SMALLINT', 'INTEGER', 'BIGINT', 'NUMERIC', 'DECIMAL', 'REAL', 'DOUBLE PRECISION']);
+
+        const tabulatorCols = gridColumns.map(colName => {
+            const meta = metaByName.get(colName.toLowerCase());
+            const title = (meta?.displayName || '').trim() || colName;
+            const isSortable = !!meta?.isSortable;
+            const isFilterable = !!meta?.isFilterable;
+            const isMappedFk = fkMapByCol.has(colName.toLowerCase());
+            const upperType = String(meta?.dataTypeName || '').trim().toUpperCase();
+
+            let sorter = 'string';
+            if (!isMappedFk && numericTypes.has(upperType)) {
+                sorter = 'number';
+            } else if (upperType === 'BOOLEAN') {
+                sorter = 'boolean';
+            }
+
+            const colDef = {
+                title,
+                field: colName,
+                minWidth: 130,
+                headerSort: isSortable,
+                formatter: (cell) => {
+                    const val = cell.getValue();
+                    if (val === null || val === undefined || val === '') {
+                        const span = document.createElement('span');
+                        span.className = 'text-muted';
+                        span.textContent = '\u2014';
+                        return span;
+                    }
+                    return document.createTextNode(String(val));
+                }
+            };
+
+            if (isSortable) {
+                colDef.sorter = sorter;
+            }
+
+            if (isFilterable) {
+                colDef.headerFilter = 'input';
+                colDef.headerFilterPlaceholder = 'Filter...';
+                colDef.headerFilterFunc = 'like';
+            }
+
+            return colDef;
+        });
+
+        if (canEdit && onEdit) {
+            tabulatorCols.push({
+                title: 'Actions',
+                field: '__actions',
+                width: 105,
+                hozAlign: 'right',
+                headerHozAlign: 'right',
+                headerSort: false,
+                resizable: false,
+                formatter: (cell) => {
+                    const rawRow = cell.getRow().getData().__rawRow;
+                    const pkVal = getCaseInsensitiveVal(rawRow, pkColumn);
+                    if (pkVal === null || pkVal === undefined || String(pkVal) === '') {
+                        return '';
+                    }
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'btn btn-outline-primary btn-sm py-0';
+                    btn.innerHTML = '<i class="bi bi-pencil me-1"></i>Edit';
+                    return btn;
+                },
+                cellClick: (e, cell) => {
+                    const btn = e.target?.closest('button');
+                    if (!btn) return;
+                    const data = cell.getRow().getData();
+                    onEdit(data.__rawRow, data.__rowIndex, btn);
+                }
+            });
+        }
+
+        const table = new window.Tabulator(container, {
+            data: tableData,
+            columns: tabulatorCols,
+            layout: 'fitDataStretch',
+            nestedFieldSeparator: false,
+            pagination: 'local',
+            paginationSize: 15,
+            paginationSizeSelector: [10, 15, 25, 50, 100],
+            paginationCounter: 'rows',
+            placeholder: emptyMessage,
+            headerSortClickElement: 'header'
+        });
+
+        if (options?.countBadge) {
+            const badgeEl = typeof options.countBadge === 'string'
+                ? document.querySelector(options.countBadge)
+                : options.countBadge;
+            if (badgeEl) {
+                table.on('dataFiltered', (_filters, rows) => {
+                    badgeEl.textContent = `${rows.length} row(s)`;
+                });
+            }
+        }
+
+        return table;
+    };
+</script>

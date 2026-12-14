@@ -9,4 +9,5 @@ public sealed record WabLookupIndexViewModel(
     IReadOnlyDictionary<string, IReadOnlyList<WabReferenceSampleRowDto>> ForeignKeyLookups,
     WabTableRecordsDto Records,
     string? PrimaryKeyColumn,
-    string? LoadError);
+    string? LoadError,
+    IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>? ForeignKeyDisplayMaps = null);

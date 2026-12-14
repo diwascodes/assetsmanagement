@@ -1293,6 +1293,11 @@ namespace Iats.Modules.Wab.Infrastructure.Migrations
                         .HasColumnType("character varying(120)")
                         .HasColumnName("application_module");
 
+                    b.Property<string>("AssetCategory")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)")
+                        .HasColumnName("asset_category");
+
                     b.Property<bool>("AuditEnabled")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")

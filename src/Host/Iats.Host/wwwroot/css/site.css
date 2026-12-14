@@ -146,13 +146,17 @@ body {
 }
 
 /* Parent of an open sub-menu: tint text only, keep the pill for the child */
-.md-drawer .sidebar-menu > .nav-item.menu-open > .nav-link.active {
+.md-drawer .sidebar-menu .nav-item.menu-open > .nav-link.active {
   background-color: transparent !important;
 }
 
 /* Sub-items indent */
 .md-drawer .nav-treeview .nav-link {
   padding-left: 40px;
+}
+
+.md-drawer .nav-treeview .nav-treeview .nav-link {
+  padding-left: 56px;
 }
 
 .md-drawer .nav-treeview .nav-icon.bi-circle {
@@ -177,4 +181,19 @@ body {
 .md-appbar .dropdown-item:hover,
 .md-appbar .dropdown-menu .btn-link:hover {
   background-color: var(--md-hover-bg);
+}
+
+/* ---------- Tabulator inside cards ---------- */
+.card-body > .tabulator {
+  border: 0;
+  border-radius: 0 0 8px 8px;
+  margin-bottom: 0;
+  font-size: 0.875rem;
+}
+
+.tabulator .tabulator-header .tabulator-col .tabulator-header-filter input {
+  font-size: 0.78rem;
+  padding: 0.2rem 0.45rem;
+  border-radius: 0.25rem;
+  border: 1px solid #ced4da;
 }
