@@ -188,8 +188,10 @@ CREATE TABLE IF NOT EXISTS wab_meta.wab_column_master (
     in_form          boolean                  NOT NULL DEFAULT true,
     is_filterable    boolean                  NOT NULL DEFAULT false,
     is_sortable      boolean                  NOT NULL DEFAULT false,
-    is_encrypted     boolean                  NOT NULL DEFAULT false,
-    is_active        boolean                  NOT NULL DEFAULT true,
+    is_encrypted          boolean                  NOT NULL DEFAULT false,
+    is_json_attachment    boolean                  NOT NULL DEFAULT false,
+    json_attachment_types text                     NULL,
+    is_active             boolean                  NOT NULL DEFAULT true,
     created_at       timestamp with time zone NOT NULL DEFAULT now(),
     updated_at       timestamp with time zone NULL,
     created_by       character varying(100)   NULL,
@@ -213,6 +215,74 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_wab_column_master_table_col
 
 CREATE INDEX IF NOT EXISTS ix_wab_column_master_table_ordinal
     ON wab_meta.wab_column_master (table_id, ordinal_position);
+
+-- 7. Child Sections (1-to-Many Master-Detail Configuration)
+CREATE TABLE IF NOT EXISTS wab_meta.wab_table_child_section (
+    id                   uuid                     NOT NULL DEFAULT gen_random_uuid(),
+    parent_table_id      uuid                     NOT NULL,
+    child_table_id       uuid                     NOT NULL,
+    child_fk_column_name character varying(63)    NOT NULL,
+    section_title        character varying(150)   NOT NULL,
+    filter_column_name   character varying(63)    NULL,
+    filter_value         character varying(200)   NULL,
+    supports_upload      boolean                  NOT NULL DEFAULT false,
+    allow_multiple_files boolean                  NOT NULL DEFAULT true,
+    allowed_extensions   character varying(500)   NULL,
+    max_file_size_mb     integer                  NOT NULL DEFAULT 10,
+    allow_add            boolean                  NOT NULL DEFAULT true,
+    allow_edit           boolean                  NOT NULL DEFAULT true,
+    allow_delete         boolean                  NOT NULL DEFAULT true,
+    sort_order           integer                  NOT NULL DEFAULT 1,
+    is_active            boolean                  NOT NULL DEFAULT true,
+    created_at           timestamp with time zone NOT NULL DEFAULT now(),
+    updated_at           timestamp with time zone NULL,
+    created_by           character varying(100)   NULL,
+    updated_by           character varying(100)   NULL,
+
+    CONSTRAINT pk_wab_table_child_section PRIMARY KEY (id),
+    CONSTRAINT fk_wab_child_section_parent_table_id
+        FOREIGN KEY (parent_table_id) REFERENCES wab_meta.wab_table_master (id) ON DELETE CASCADE,
+    CONSTRAINT fk_wab_child_section_child_table_id
+        FOREIGN KEY (child_table_id) REFERENCES wab_meta.wab_table_master (id) ON DELETE CASCADE,
+    CONSTRAINT chk_wab_child_section_not_self CHECK (parent_table_id <> child_table_id),
+    CONSTRAINT chk_wab_child_section_max_file_size CHECK (max_file_size_mb >= 1 AND max_file_size_mb <= 100),
+    CONSTRAINT chk_wab_child_section_sort_order CHECK (sort_order > 0)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_wab_child_section_parent_title
+    ON wab_meta.wab_table_child_section (parent_table_id, section_title);
+
+CREATE INDEX IF NOT EXISTS ix_wab_child_section_parent_child_fk
+    ON wab_meta.wab_table_child_section (parent_table_id, child_table_id, child_fk_column_name);
+
+CREATE INDEX IF NOT EXISTS ix_wab_child_section_parent_sort
+    ON wab_meta.wab_table_child_section (parent_table_id, sort_order);
+
+-- 8. Record Attachments (1-to-Many On-Disk File Metadata)
+CREATE TABLE IF NOT EXISTS wab_meta.wab_record_attachment (
+    id                 uuid                     NOT NULL DEFAULT gen_random_uuid(),
+    table_id           uuid                     NOT NULL,
+    table_name         character varying(130)   NULL,
+    record_key         character varying(100)   NOT NULL,
+    child_section_id   uuid                     NULL,
+    document_type      character varying(150)   NULL,
+    original_file_name character varying(255)   NOT NULL,
+    stored_file_name   character varying(255)   NOT NULL,
+    relative_path      character varying(500)   NOT NULL,
+    content_type       character varying(150)   NOT NULL DEFAULT 'application/octet-stream',
+    size_bytes         bigint                   NOT NULL,
+    created_at         timestamp with time zone NOT NULL DEFAULT now(),
+    updated_at         timestamp with time zone NULL,
+    created_by         character varying(100)   NULL,
+
+    CONSTRAINT pk_wab_record_attachment PRIMARY KEY (id)
+);
+
+CREATE INDEX IF NOT EXISTS ix_wab_record_attachment_table_key
+    ON wab_meta.wab_record_attachment (table_id, record_key);
+
+CREATE INDEX IF NOT EXISTS ix_wab_record_attachment_child_section
+    ON wab_meta.wab_record_attachment (child_section_id);
 
 -- Seed Data: 4 Environments (DEV, QA, UAT, PROD)
 INSERT INTO wab_meta.wab_environment_master

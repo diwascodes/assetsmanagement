@@ -30,11 +30,19 @@ public sealed class WabTableDesignerRepository(WabDbContext dbContext) : IWabTab
     public Task<WabTable?> GetTableDetailAsync(Guid tableId, CancellationToken cancellationToken = default) =>
         dbContext.Tables
             .AsNoTracking()
+            .AsSplitQuery()
             .Include(t => t.Schema)
                 .ThenInclude(s => s.Connection)
                     .ThenInclude(c => c.Environment)
             .Include(t => t.Columns)
                 .ThenInclude(c => c.DataType)
+            .Include(t => t.ChildSections)
+                .ThenInclude(cs => cs.ChildTable)
+                    .ThenInclude(ct => ct.Schema)
+            .Include(t => t.ChildSections)
+                .ThenInclude(cs => cs.ChildTable)
+                    .ThenInclude(ct => ct.Columns)
+                        .ThenInclude(c => c.DataType)
             .FirstOrDefaultAsync(t => t.Id == tableId, cancellationToken);
 
     public Task<WabTable?> GetTableForUpdateAsync(Guid tableId, CancellationToken cancellationToken = default) =>
@@ -105,6 +113,76 @@ public sealed class WabTableDesignerRepository(WabDbContext dbContext) : IWabTab
             dbContext.Columns.Add(col);
         }
 
+        return Task.CompletedTask;
+    }
+
+    public async Task<IReadOnlyList<WabChildSection>> GetChildSectionsAsync(
+        Guid parentTableId,
+        CancellationToken cancellationToken = default) =>
+        await dbContext.ChildSections
+            .AsNoTracking()
+            .AsSplitQuery()
+            .Include(cs => cs.ChildTable)
+                .ThenInclude(ct => ct.Schema)
+            .Include(cs => cs.ChildTable)
+                .ThenInclude(ct => ct.Columns)
+                    .ThenInclude(c => c.DataType)
+            .Where(cs => cs.ParentTableId == parentTableId)
+            .OrderBy(cs => cs.SortOrder)
+            .ThenBy(cs => cs.SectionTitle)
+            .ToListAsync(cancellationToken);
+
+    public Task<WabChildSection?> GetChildSectionAsync(Guid sectionId, CancellationToken cancellationToken = default) =>
+        dbContext.ChildSections
+            .Include(cs => cs.ChildTable)
+                .ThenInclude(ct => ct.Schema)
+            .FirstOrDefaultAsync(cs => cs.Id == sectionId, cancellationToken);
+
+    public async Task AddChildSectionAsync(WabChildSection section, CancellationToken cancellationToken = default) =>
+        await dbContext.ChildSections.AddAsync(section, cancellationToken);
+
+    public Task RemoveChildSectionAsync(WabChildSection section, CancellationToken cancellationToken = default)
+    {
+        dbContext.ChildSections.Remove(section);
+        return Task.CompletedTask;
+    }
+
+    public async Task<IReadOnlyList<WabRecordAttachment>> GetRecordAttachmentsAsync(
+        Guid tableId,
+        IReadOnlyCollection<string> recordKeys,
+        CancellationToken cancellationToken = default)
+    {
+        if (recordKeys.Count == 0)
+            return [];
+
+        return await dbContext.RecordAttachments
+            .AsNoTracking()
+            .Where(a => a.TableId == tableId && recordKeys.Contains(a.RecordKey))
+            .OrderBy(a => a.CreatedAt)
+            .ToListAsync(cancellationToken);
+    }
+
+    public Task<WabRecordAttachment?> GetRecordAttachmentByIdAsync(Guid attachmentId, CancellationToken cancellationToken = default) =>
+        dbContext.RecordAttachments.FirstOrDefaultAsync(a => a.Id == attachmentId, cancellationToken);
+
+    public async Task<IReadOnlyList<WabRecordAttachment>> GetAttachmentsByIdsAsync(
+        IReadOnlyCollection<Guid> attachmentIds,
+        CancellationToken cancellationToken = default)
+    {
+        if (attachmentIds.Count == 0)
+            return [];
+
+        return await dbContext.RecordAttachments
+            .Where(a => attachmentIds.Contains(a.Id))
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task AddRecordAttachmentAsync(WabRecordAttachment attachment, CancellationToken cancellationToken = default) =>
+        await dbContext.RecordAttachments.AddAsync(attachment, cancellationToken);
+
+    public Task RemoveRecordAttachmentAsync(WabRecordAttachment attachment, CancellationToken cancellationToken = default)
+    {
+        dbContext.RecordAttachments.Remove(attachment);
         return Task.CompletedTask;
     }
 

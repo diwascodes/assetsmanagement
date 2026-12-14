@@ -15,5 +15,23 @@ public interface IWabTableDesignerRepository
     Task<IReadOnlyList<WabDataType>> GetDataTypesAsync(CancellationToken cancellationToken = default);
     Task AddTableAsync(WabTable table, CancellationToken cancellationToken = default);
     Task ReplaceColumnsAsync(WabTable table, IReadOnlyList<WabColumn> newColumns, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<WabChildSection>> GetChildSectionsAsync(Guid parentTableId, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<WabChildSection>>([]);
+    Task<WabChildSection?> GetChildSectionAsync(Guid sectionId, CancellationToken cancellationToken = default) =>
+        Task.FromResult<WabChildSection?>(null);
+    Task AddChildSectionAsync(WabChildSection section, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
+    Task RemoveChildSectionAsync(WabChildSection section, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
+    Task<IReadOnlyList<WabRecordAttachment>> GetRecordAttachmentsAsync(Guid tableId, IReadOnlyCollection<string> recordKeys, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<WabRecordAttachment>>([]);
+    Task<WabRecordAttachment?> GetRecordAttachmentByIdAsync(Guid attachmentId, CancellationToken cancellationToken = default) =>
+        Task.FromResult<WabRecordAttachment?>(null);
+    Task<IReadOnlyList<WabRecordAttachment>> GetAttachmentsByIdsAsync(IReadOnlyCollection<Guid> attachmentIds, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<WabRecordAttachment>>([]);
+    Task AddRecordAttachmentAsync(WabRecordAttachment attachment, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
+    Task RemoveRecordAttachmentAsync(WabRecordAttachment attachment, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
     Task SaveChangesAsync(CancellationToken cancellationToken = default);
 }

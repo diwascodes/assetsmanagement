@@ -23,6 +23,143 @@ namespace Iats.Modules.Wab.Infrastructure.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("Iats.Modules.Wab.Domain.WabChildSection", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id")
+                        .HasDefaultValueSql("gen_random_uuid()");
+
+                    b.Property<bool>("AllowAdd")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("allow_add");
+
+                    b.Property<bool>("AllowDelete")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("allow_delete");
+
+                    b.Property<bool>("AllowEdit")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("allow_edit");
+
+                    b.Property<bool>("AllowMultipleFiles")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("allow_multiple_files");
+
+                    b.Property<string>("AllowedExtensions")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("allowed_extensions");
+
+                    b.Property<string>("ChildFkColumnName")
+                        .IsRequired()
+                        .HasMaxLength(63)
+                        .HasColumnType("character varying(63)")
+                        .HasColumnName("child_fk_column_name");
+
+                    b.Property<Guid>("ChildTableId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("child_table_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<string>("CreatedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("created_by");
+
+                    b.Property<string>("FilterColumnName")
+                        .HasMaxLength(63)
+                        .HasColumnType("character varying(63)")
+                        .HasColumnName("filter_column_name");
+
+                    b.Property<string>("FilterValue")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("filter_value");
+
+                    b.Property<bool>("IsActive")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("is_active");
+
+                    b.Property<int>("MaxFileSizeMb")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(10)
+                        .HasColumnName("max_file_size_mb");
+
+                    b.Property<Guid>("ParentTableId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("parent_table_id");
+
+                    b.Property<string>("SectionTitle")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)")
+                        .HasColumnName("section_title");
+
+                    b.Property<int>("SortOrder")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1)
+                        .HasColumnName("sort_order");
+
+                    b.Property<bool>("SupportsUpload")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("supports_upload");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("updated_by");
+
+                    b.HasKey("Id")
+                        .HasName("pk_wab_table_child_section");
+
+                    b.HasIndex("ChildTableId")
+                        .HasDatabaseName("ix_wab_table_child_section_child_table_id");
+
+                    b.HasIndex(new[] { "ParentTableId", "ChildTableId", "ChildFkColumnName" }, "ix_wab_child_section_parent_child_fk")
+                        .HasDatabaseName("ix_wab_table_child_section_parent_table_id_child_table_id_chil");
+
+                    b.HasIndex(new[] { "ParentTableId", "SortOrder" }, "ix_wab_child_section_parent_sort")
+                        .HasDatabaseName("ix_wab_table_child_section_parent_table_id_sort_order");
+
+                    b.HasIndex(new[] { "ParentTableId", "SectionTitle" }, "uq_wab_child_section_parent_title")
+                        .IsUnique()
+                        .HasDatabaseName("ix_wab_table_child_section_parent_table_id_section_title");
+
+                    b.ToTable("wab_table_child_section", "wab_meta", t =>
+                        {
+                            t.HasCheckConstraint("chk_wab_child_section_max_file_size", "max_file_size_mb >= 1 AND max_file_size_mb <= 100");
+
+                            t.HasCheckConstraint("chk_wab_child_section_not_self", "parent_table_id <> child_table_id");
+
+                            t.HasCheckConstraint("chk_wab_child_section_sort_order", "sort_order > 0");
+                        });
+                });
+
             modelBuilder.Entity("Iats.Modules.Wab.Domain.WabColumn", b =>
                 {
                     b.Property<Guid>("Id")
@@ -122,6 +259,12 @@ namespace Iats.Modules.Wab.Infrastructure.Migrations
                         .HasDefaultValue(false)
                         .HasColumnName("is_foreign_key");
 
+                    b.Property<bool>("IsJsonAttachment")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_json_attachment");
+
                     b.Property<bool>("IsNullable")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
@@ -145,6 +288,10 @@ namespace Iats.Modules.Wab.Infrastructure.Migrations
                         .HasColumnType("boolean")
                         .HasDefaultValue(false)
                         .HasColumnName("is_unique");
+
+                    b.Property<string>("JsonAttachmentTypes")
+                        .HasColumnType("text")
+                        .HasColumnName("json_attachment_types");
 
                     b.Property<int?>("Length")
                         .HasColumnType("integer")
@@ -955,6 +1102,95 @@ namespace Iats.Modules.Wab.Infrastructure.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Iats.Modules.Wab.Domain.WabRecordAttachment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id")
+                        .HasDefaultValueSql("gen_random_uuid()");
+
+                    b.Property<Guid?>("ChildSectionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("child_section_id");
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)")
+                        .HasDefaultValue("application/octet-stream")
+                        .HasColumnName("content_type");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<string>("CreatedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("created_by");
+
+                    b.Property<string>("DocumentType")
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)")
+                        .HasColumnName("document_type");
+
+                    b.Property<string>("OriginalFileName")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("original_file_name");
+
+                    b.Property<string>("RecordKey")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("record_key");
+
+                    b.Property<string>("RelativePath")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("relative_path");
+
+                    b.Property<long>("SizeBytes")
+                        .HasColumnType("bigint")
+                        .HasColumnName("size_bytes");
+
+                    b.Property<string>("StoredFileName")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("stored_file_name");
+
+                    b.Property<Guid>("TableId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("table_id");
+
+                    b.Property<string>("TableName")
+                        .HasMaxLength(130)
+                        .HasColumnType("character varying(130)")
+                        .HasColumnName("table_name");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.HasKey("Id")
+                        .HasName("pk_wab_record_attachment");
+
+                    b.HasIndex(new[] { "ChildSectionId" }, "ix_wab_record_attachment_child_section")
+                        .HasDatabaseName("ix_wab_record_attachment_child_section_id");
+
+                    b.HasIndex(new[] { "TableId", "RecordKey" }, "ix_wab_record_attachment_table_key")
+                        .HasDatabaseName("ix_wab_record_attachment_table_id_record_key");
+
+                    b.ToTable("wab_record_attachment", "wab_meta");
+                });
+
             modelBuilder.Entity("Iats.Modules.Wab.Domain.WabSchema", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1153,6 +1389,27 @@ namespace Iats.Modules.Wab.Infrastructure.Migrations
                     b.ToTable("wab_table_master", "wab_meta");
                 });
 
+            modelBuilder.Entity("Iats.Modules.Wab.Domain.WabChildSection", b =>
+                {
+                    b.HasOne("Iats.Modules.Wab.Domain.WabTable", "ChildTable")
+                        .WithMany()
+                        .HasForeignKey("ChildTableId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_wab_child_section_child_table_id");
+
+                    b.HasOne("Iats.Modules.Wab.Domain.WabTable", "ParentTable")
+                        .WithMany("ChildSections")
+                        .HasForeignKey("ParentTableId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_wab_child_section_parent_table_id");
+
+                    b.Navigation("ChildTable");
+
+                    b.Navigation("ParentTable");
+                });
+
             modelBuilder.Entity("Iats.Modules.Wab.Domain.WabColumn", b =>
                 {
                     b.HasOne("Iats.Modules.Wab.Domain.WabDataType", "DataType")
@@ -1232,6 +1489,8 @@ namespace Iats.Modules.Wab.Infrastructure.Migrations
 
             modelBuilder.Entity("Iats.Modules.Wab.Domain.WabTable", b =>
                 {
+                    b.Navigation("ChildSections");
+
                     b.Navigation("Columns");
                 });
 #pragma warning restore 612, 618

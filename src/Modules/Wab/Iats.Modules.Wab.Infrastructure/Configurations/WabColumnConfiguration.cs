@@ -152,6 +152,16 @@ public sealed class WabColumnConfiguration : IEntityTypeConfiguration<WabColumn>
             .HasDefaultValue(false)
             .IsRequired();
 
+        builder.Property(c => c.IsJsonAttachment)
+            .HasColumnName("is_json_attachment")
+            .HasColumnType("boolean")
+            .HasDefaultValue(false)
+            .IsRequired();
+
+        builder.Property(c => c.JsonAttachmentTypes)
+            .HasColumnName("json_attachment_types")
+            .HasColumnType("text");
+
         builder.Property(c => c.IsActive)
             .HasColumnName("is_active")
             .HasColumnType("boolean")

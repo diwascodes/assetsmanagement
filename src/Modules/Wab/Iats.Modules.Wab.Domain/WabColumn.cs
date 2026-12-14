@@ -48,6 +48,8 @@ public sealed class WabColumn : AuditableEntity
     public bool IsFilterable { get; private set; }
     public bool IsSortable { get; private set; }
     public bool IsEncrypted { get; private set; }
+    public bool IsJsonAttachment { get; private set; }
+    public string? JsonAttachmentTypes { get; private set; }
     public bool IsActive { get; private set; } = true;
     public string? CreatedBy { get; private set; }
     public string? UpdatedBy { get; private set; }
@@ -82,7 +84,9 @@ public sealed class WabColumn : AuditableEntity
         bool isEncrypted = false,
         string? createdBy = null,
         string? parentColumnName = null,
-        string? cascadeFilterColumn = null)
+        string? cascadeFilterColumn = null,
+        bool isJsonAttachment = false,
+        string? jsonAttachmentTypes = null)
     {
         if (tableId == Guid.Empty)
             throw new ArgumentException("TableId cannot be empty.", nameof(tableId));
@@ -112,7 +116,9 @@ public sealed class WabColumn : AuditableEntity
             isEncrypted,
             createdBy,
             parentColumnName,
-            cascadeFilterColumn);
+            cascadeFilterColumn,
+            isJsonAttachment,
+            jsonAttachmentTypes);
         CreatedBy = string.IsNullOrWhiteSpace(createdBy) ? null : createdBy.Trim();
     }
 
@@ -140,7 +146,9 @@ public sealed class WabColumn : AuditableEntity
         bool isEncrypted = false,
         string? updatedBy = null,
         string? parentColumnName = null,
-        string? cascadeFilterColumn = null)
+        string? cascadeFilterColumn = null,
+        bool isJsonAttachment = false,
+        string? jsonAttachmentTypes = null)
     {
         if (dataTypeId == Guid.Empty)
             throw new ArgumentException("DataTypeId cannot be empty.", nameof(dataTypeId));
@@ -206,6 +214,10 @@ public sealed class WabColumn : AuditableEntity
         IsFilterable = isFilterable;
         IsSortable = isSortable;
         IsEncrypted = isEncrypted;
+        IsJsonAttachment = isJsonAttachment;
+        JsonAttachmentTypes = isJsonAttachment && !string.IsNullOrWhiteSpace(jsonAttachmentTypes)
+            ? jsonAttachmentTypes.Trim()
+            : null;
         IsActive = isActive;
         UpdatedBy = string.IsNullOrWhiteSpace(updatedBy) ? null : updatedBy.Trim();
         UpdatedAt = DateTimeOffset.UtcNow;

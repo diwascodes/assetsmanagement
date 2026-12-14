@@ -8,4 +8,7 @@ public sealed record WabTableFormDesignerViewModel(
     IReadOnlyList<WabColumnDto> FormFields,
     IReadOnlyDictionary<string, IReadOnlyList<WabReferenceSampleRowDto>> ForeignKeyLookups,
     WabTableRecordsDto Records,
-    string? LoadError);
+    string? LoadError,
+    string? PrimaryKeyColumn = null,
+    string? SelectedRecordKey = null,
+    WabParentRecordDetailDto? SelectedRecordDetail = null);

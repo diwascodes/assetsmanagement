@@ -201,6 +201,37 @@ public sealed class WabTableDesignerUiController(
         return Ok(candidates);
     }
 
+    [HttpGet("{tableId:guid}/ChildSectionCandidates")]
+    public async Task<IActionResult> ChildSectionCandidates(Guid tableId, CancellationToken cancellationToken)
+    {
+        var candidates = await tableService.GetChildSectionCandidatesAsync(tableId, cancellationToken);
+        return Ok(candidates);
+    }
+
+    [HttpPost("{tableId:guid}/ChildSections")]
+    [ValidateAntiForgeryToken]
+    [Authorize(Policy = WabPermissions.DesignTables)]
+    public async Task<IActionResult> SaveChildSection(
+        Guid tableId,
+        [FromBody] SaveWabChildSectionRequest request,
+        CancellationToken cancellationToken)
+    {
+        var result = await tableService.SaveChildSectionAsync(tableId, request, User?.Identity?.Name, cancellationToken);
+        return result.IsFailure ? MapJsonError(result.Error) : Ok(result.Value);
+    }
+
+    [HttpDelete("{tableId:guid}/ChildSections/{sectionId:guid}")]
+    [ValidateAntiForgeryToken]
+    [Authorize(Policy = WabPermissions.DesignTables)]
+    public async Task<IActionResult> DeleteChildSection(
+        Guid tableId,
+        Guid sectionId,
+        CancellationToken cancellationToken)
+    {
+        var result = await tableService.DeleteChildSectionAsync(tableId, sectionId, cancellationToken);
+        return result.IsFailure ? MapJsonError(result.Error) : Ok(new { deleted = true });
+    }
+
     private IActionResult MapJsonError(Error error)
     {
         var statusCode = error.Type switch

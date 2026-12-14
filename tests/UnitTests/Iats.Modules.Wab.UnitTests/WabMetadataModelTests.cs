@@ -37,13 +37,26 @@ public class WabMetadataModelTests
             "wab_schema_master",
             "wab_table_master",
             "wab_column_master",
-            "wab_data_type_master"
+            "wab_data_type_master",
+            "wab_table_child_section",
+            "wab_record_attachment"
         ]);
 
         var colEntity = model.FindEntityType(typeof(WabColumn))!;
         colEntity.FindProperty(nameof(WabColumn.IsFilterable))!.GetColumnName().Should().Be("is_filterable");
         colEntity.FindProperty(nameof(WabColumn.IsSortable))!.GetColumnName().Should().Be("is_sortable");
         colEntity.FindProperty(nameof(WabColumn.IsEncrypted))!.GetColumnName().Should().Be("is_encrypted");
+        colEntity.FindProperty(nameof(WabColumn.ParentColumnName))!.GetColumnName().Should().Be("parent_column_name");
+        colEntity.FindProperty(nameof(WabColumn.CascadeFilterColumn))!.GetColumnName().Should().Be("cascade_filter_column");
+        colEntity.FindProperty(nameof(WabColumn.IsJsonAttachment))!.GetColumnName().Should().Be("is_json_attachment");
+        var jsonAttachmentTypesProp = colEntity.FindProperty(nameof(WabColumn.JsonAttachmentTypes))!;
+        jsonAttachmentTypesProp.GetColumnName().Should().Be("json_attachment_types");
+        jsonAttachmentTypesProp.GetColumnType().Should().Be("text");
+        jsonAttachmentTypesProp.GetMaxLength().Should().BeNull();
+
+        var sectionEntity = model.FindEntityType(typeof(WabChildSection))!;
+        sectionEntity.FindProperty(nameof(WabChildSection.SupportsUpload))!.GetColumnName().Should().Be("supports_upload");
+        sectionEntity.FindProperty(nameof(WabChildSection.AllowMultipleFiles))!.GetColumnName().Should().Be("allow_multiple_files");
     }
 
     [Fact]

@@ -23,6 +23,7 @@ public sealed class WabTable : AggregateRoot
 
     public WabSchema Schema { get; private set; } = null!;
     public ICollection<WabColumn> Columns { get; private set; } = [];
+    public ICollection<WabChildSection> ChildSections { get; private set; } = [];
 
     private WabTable() { }
 

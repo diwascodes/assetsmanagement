@@ -28,6 +28,7 @@ public static class WabModule
         services.AddScoped<IWabTableDesignerService, WabTableDesignerService>();
         services.AddScoped<IPhysicalSchemaExecutor, NpgsqlPhysicalSchemaExecutor>();
         services.AddScoped<IWabDefaultConnectionProvider, NpgsqlPhysicalSchemaExecutor>();
+        services.AddScoped<IWabFileStorageService, LocalWabFileStorageService>();
 
         services.AddAuthorizationBuilder()
             .AddPolicy(WabPermissions.Read, policy => policy.RequireAssertion(ctx =>

@@ -1,3 +1,4 @@
+@using System.Text.Json
 @using Iats.Infrastructure.Common.Authorization
 @using Iats.Modules.Wab.Api.Models
 @using Iats.Modules.Wab.Application
@@ -8,6 +9,14 @@
     ViewData["BreadcrumbController"] = "WabTableDesignerUi";
 
     var canSave = User.IsInRole("Admin") || User.HasPermission(WabPermissions.DesignTables);
+    var isEditingParent = !string.IsNullOrWhiteSpace(Model.SelectedRecordKey) && Model.SelectedRecordDetail is not null;
+    var activeChildSections = (Model.ActiveTable?.ChildSections ?? [])
+        .Where(s => s.IsActive)
+        .OrderBy(s => s.SortOrder)
+        .ToList();
+    var jsonOpts = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+    var selectedRowJson = JsonSerializer.Serialize(Model.SelectedRecordDetail?.Row, jsonOpts);
+    var childSectionsJson = JsonSerializer.Serialize(Model.SelectedRecordDetail?.ChildSections ?? [], jsonOpts);
 }
 
 @if (TempData["StatusMessage"] is string statusMsg)
@@ -34,12 +43,14 @@
     </div>
 }
 
+<div id="formDesignerToastHost" class="toast-container position-fixed bottom-0 end-0 p-3" style="z-index: 1090;"></div>
+
 <!-- Generated Table Selector -->
 <div class="card mb-4">
     <div class="card-body py-3 d-flex flex-wrap align-items-center justify-content-between gap-3">
         <div class="d-flex flex-wrap align-items-center gap-2 flex-grow-1">
             <label for="generatedTableSelect" class="fw-semibold mb-0 text-nowrap">
-                <i class="bi bi-ui-checks-grid me-1"></i>Generated Table:
+            Table:
             </label>
             <select id="generatedTableSelect" class="form-select" style="max-width: 420px;" @(Model.GeneratedTables.Count == 0 ? "disabled" : "")>
                 @if (Model.GeneratedTables.Count == 0)
@@ -56,12 +67,12 @@
                     }
                 }
             </select>
-            @if (Model.ActiveTable is not null)
+           @*  @if (Model.ActiveTable is not null)
             {
                 <span class="badge text-bg-success">@Model.ActiveTable.Status</span>
                 <span class="badge text-bg-primary">@Model.ActiveTable.EnvironmentCode</span>
                 <span class="small text-muted">@Model.ActiveTable.ApplicationModule</span>
-            }
+            } *@
         </div>
         @if (Model.ActiveTable is not null)
         {
@@ -94,19 +105,30 @@ else
         <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
             <div>
                 <h5 class="card-title mb-0">
-                    <i class="bi bi-card-checklist me-2"></i>@Model.ActiveTable.DisplayName
+                   @Model.ActiveTable.DisplayName
                     <code class="ms-2 small">@Model.ActiveTable.SchemaName.@Model.ActiveTable.TableName</code>
                 </h5>
-                @if (!string.IsNullOrWhiteSpace(Model.ActiveTable.Description))
+               @*  @if (!string.IsNullOrWhiteSpace(Model.ActiveTable.Description))
                 {
                     <div class="small text-muted mt-1">@Model.ActiveTable.Description</div>
-                }
+                } *@
             </div>
-            <span class="badge text-bg-light border">@Model.FormFields.Count field(s)</span>
+      @*       <div class="d-flex align-items-center gap-2">
+                @if (isEditingParent)
+                {
+                    <span class="badge text-bg-success">Mode: Edit (@Model.PrimaryKeyColumn = @Model.SelectedRecordKey)</span>
+                }
+                else
+                {
+                    <span class="badge text-bg-primary">Mode: Insert New</span>
+                }
+                <span class="badge text-bg-light border">@Model.FormFields.Count field(s)</span>
+            </div> *@
         </div>
 
-        <form asp-controller="WabTableFormDesignerUi" asp-action="SaveRecord" asp-route-tableId="@Model.ActiveTable.Id" method="post">
+        <form id="mainTableEntryForm" asp-controller="WabTableFormDesignerUi" asp-action="SaveRecord" asp-route-tableId="@Model.ActiveTable.Id" method="post">
             @Html.AntiForgeryToken()
+            <input type="hidden" id="parentRecordKeyInput" name="__RecordKey" value="@(Model.SelectedRecordKey ?? string.Empty)" />
             <div class="card-body">
                 @if (Model.FormFields.Count == 0)
                 {
@@ -121,9 +143,10 @@ else
                         {
                             var isRequired = !col.IsNullable && string.IsNullOrWhiteSpace(col.DefaultValue);
                             var upperType = (col.DataTypeName ?? string.Empty).Trim().ToUpperInvariant();
+                            var isJsonAtt = col.IsJsonAttachment && upperType is "JSON" or "JSONB";
                             var fieldId = $"fld_{col.ColumnName}";
 
-                            <div class="col-md-6">
+                            <div class="@(isJsonAtt ? "col-12" : "col-md-6")">
                                 <label for="@fieldId" class="form-label">
                                     @col.DisplayName
                                     @if (isRequired)
@@ -138,7 +161,11 @@ else
                                             <span class="badge text-bg-secondary ms-1" title="Cascades from @col.ParentColumnName (@col.CascadeFilterColumn)">Cascade</span>
                                         }
                                     }
-                                    <span class="badge text-bg-light border ms-1 fw-normal">@col.DataTypeName</span>
+@*                                     @if (isJsonAtt)
+                                    {
+                                        <span class="badge text-bg-primary ms-1"><i class="bi bi-paperclip me-1"></i>Grouped JSON Attachments</span>
+                                    } *@
+                                    @* <span class="badge text-bg-light border ms-1 fw-normal">@col.DataTypeName</span> *@
                                 </label>
 
                                 @if (col.IsForeignKey)
@@ -151,7 +178,7 @@ else
                                     Model.ForeignKeyLookups.TryGetValue(col.ColumnName, out var lookupRows);
                                     <select id="@fieldId"
                                             name="@col.ColumnName"
-                                            class="form-select wab-fk-select"
+                                            class="form-select wab-fk-select parent-field-input"
                                             data-col-name="@col.ColumnName"
                                             data-display-name="@col.DisplayName"
                                             data-cascade-parent="@(hasCascadeParent ? col.ParentColumnName : "")"
@@ -173,37 +200,46 @@ else
                                 {
                                     <div class="form-check form-switch mt-1">
                                         <input type="hidden" name="@col.ColumnName" value="false" />
-                                        <input id="@fieldId" name="@col.ColumnName" type="checkbox" value="true" class="form-check-input" @(!canSave ? "disabled" : "") />
+                                        <input id="@fieldId" name="@col.ColumnName" data-col-name="@col.ColumnName" type="checkbox" value="true" class="form-check-input parent-field-input" @(!canSave ? "disabled" : "") />
                                         <label class="form-check-label" for="@fieldId">Yes / Enabled</label>
                                     </div>
                                 }
                                 else if (upperType == "DATE")
                                 {
-                                    <input id="@fieldId" name="@col.ColumnName" type="date" class="form-control" @(isRequired ? "required" : "") @(!canSave ? "disabled" : "") />
+                                    <input id="@fieldId" name="@col.ColumnName" data-col-name="@col.ColumnName" type="date" class="form-control parent-field-input" @(isRequired ? "required" : "") @(!canSave ? "disabled" : "") />
                                 }
                                 else if (upperType == "TIME")
                                 {
-                                    <input id="@fieldId" name="@col.ColumnName" type="time" class="form-control" @(isRequired ? "required" : "") @(!canSave ? "disabled" : "") />
+                                    <input id="@fieldId" name="@col.ColumnName" data-col-name="@col.ColumnName" type="time" class="form-control parent-field-input" @(isRequired ? "required" : "") @(!canSave ? "disabled" : "") />
                                 }
                                 else if (upperType is "TIMESTAMP" or "TIMESTAMPTZ")
                                 {
-                                    <input id="@fieldId" name="@col.ColumnName" type="datetime-local" class="form-control" @(isRequired ? "required" : "") @(!canSave ? "disabled" : "") />
+                                    <input id="@fieldId" name="@col.ColumnName" data-col-name="@col.ColumnName" type="datetime-local" class="form-control parent-field-input" @(isRequired ? "required" : "") @(!canSave ? "disabled" : "") />
                                 }
                                 else if (upperType is "SMALLINT" or "INTEGER" or "BIGINT")
                                 {
-                                    <input id="@fieldId" name="@col.ColumnName" type="number" step="1" class="form-control" placeholder="@(col.DefaultValue ?? "0")" @(isRequired ? "required" : "") @(!canSave ? "disabled" : "") />
+                                    <input id="@fieldId" name="@col.ColumnName" data-col-name="@col.ColumnName" type="number" step="1" class="form-control parent-field-input" placeholder="@(col.DefaultValue ?? "0")" @(isRequired ? "required" : "") @(!canSave ? "disabled" : "") />
                                 }
                                 else if (upperType is "NUMERIC" or "DECIMAL" or "REAL" or "DOUBLE PRECISION")
                                 {
-                                    <input id="@fieldId" name="@col.ColumnName" type="number" step="any" class="form-control" placeholder="@(col.DefaultValue ?? "0.00")" @(isRequired ? "required" : "") @(!canSave ? "disabled" : "") />
+                                    <input id="@fieldId" name="@col.ColumnName" data-col-name="@col.ColumnName" type="number" step="any" class="form-control parent-field-input" placeholder="@(col.DefaultValue ?? "0.00")" @(isRequired ? "required" : "") @(!canSave ? "disabled" : "") />
+                                }
+                                else if (isJsonAtt)
+                                {
+                                    <input type="hidden" id="@fieldId" name="@col.ColumnName" data-col-name="@col.ColumnName" class="parent-field-input json-att-hidden" value="" />
+                                    <div class="json-att-widget border rounded p-2 bg-light"
+                                         data-col-name="@col.ColumnName"
+                                         data-target-input="@fieldId"
+                                         data-json-schema="@(col.JsonAttachmentTypes ?? string.Empty)"
+                                         data-required="@(isRequired ? "true" : "false")"></div>
                                 }
                                 else if (upperType is "TEXT" or "JSON" or "JSONB" or "XML")
                                 {
-                                    <textarea id="@fieldId" name="@col.ColumnName" rows="2" class="form-control" placeholder="@(col.DefaultValue ?? "")" @(isRequired ? "required" : "") @(!canSave ? "disabled" : "")></textarea>
+                                    <textarea id="@fieldId" name="@col.ColumnName" data-col-name="@col.ColumnName" rows="2" class="form-control parent-field-input" placeholder="@(col.DefaultValue ?? "")" @(isRequired ? "required" : "") @(!canSave ? "disabled" : "")></textarea>
                                 }
                                 else
                                 {
-                                    <input id="@fieldId" name="@col.ColumnName" type="text" class="form-control"
+                                    <input id="@fieldId" name="@col.ColumnName" data-col-name="@col.ColumnName" type="text" class="form-control parent-field-input"
                                            maxlength="@(col.Length > 0 ? col.Length : null)"
                                            placeholder="@(upperType == "UUID" ? "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" : (col.DefaultValue ?? ""))"
                                            @(isRequired ? "required" : "") @(!canSave ? "disabled" : "") />
@@ -227,26 +263,40 @@ else
             @if (Model.FormFields.Count > 0 && canSave)
             {
                 <div class="card-footer d-flex justify-content-end gap-2">
-                    <button type="reset" class="btn btn-outline-secondary">Reset</button>
-                    <button type="submit" class="btn btn-primary">
-                        <i class="bi bi-save me-1"></i> Save
-                    </button>
+                    @if (isEditingParent)
+                    {
+                        <a asp-controller="WabTableFormDesignerUi" asp-action="Index" asp-route-tableId="@Model.ActiveTable.Id" class="btn btn-outline-secondary">
+                            <i class="bi bi-plus-lg me-1"></i> New Record
+                        </a>
+                        <button type="submit" class="btn btn-success">
+                            <i class="bi bi-check2-square me-1"></i> Update
+                        </button>
+                    }
+                    else
+                    {
+                        <button type="reset" class="btn btn-outline-secondary">Reset</button>
+                        <button type="submit" class="btn btn-primary">
+                            <i class="bi bi-save me-1"></i> @(activeChildSections.Count > 0 ? "Save & Manage 1-to-Many Sections" : "Save")
+                        </button>
+                    }
                 </div>
             }
         </form>
     </div>
 
+    <!-- 1-to-Many Child Sections -->
+   
     <!-- Saved Records Grid -->
     <div class="card">
         <div class="card-header d-flex align-items-center justify-content-between">
             <h5 class="card-title mb-0">
-                <i class="bi bi-table me-2"></i>Saved Records (<code>@Model.ActiveTable.SchemaName.@Model.ActiveTable.TableName</code>)
+                <i class="bi bi-table me-2"></i>Records
             </h5>
             <span class="badge text-bg-secondary">@Model.Records.Rows.Count row(s)</span>
         </div>
         <div class="card-body p-0">
             <div class="table-responsive">
-                <table class="table table-striped table-hover mb-0">
+                <table class="table table-striped table-hover align-middle mb-0">
                     <thead>
                     <tr>
                         @if (Model.Records.Columns.Count == 0)
@@ -259,6 +309,10 @@ else
                             {
                                 <th><code>@colName</code></th>
                             }
+                            @if (!string.IsNullOrWhiteSpace(Model.PrimaryKeyColumn))
+                            {
+                                <th style="width: 110px" class="text-end">Actions</th>
+                            }
                         }
                     </tr>
                     </thead>
@@ -266,7 +320,7 @@ else
                     @if (Model.Records.Rows.Count == 0)
                     {
                         <tr>
-                            <td colspan="@Math.Max(1, Model.Records.Columns.Count)" class="text-center text-muted py-4">
+                            <td colspan="@Math.Max(1, Model.Records.Columns.Count + (!string.IsNullOrWhiteSpace(Model.PrimaryKeyColumn) ? 1 : 0))" class="text-center text-muted py-4">
                                 No records saved yet. Use the form above and click <strong>Save</strong>.
                             </td>
                         </tr>
@@ -275,11 +329,33 @@ else
                     {
                         @foreach (var row in Model.Records.Rows)
                         {
-                            <tr>
+                            string? rowPkVal = null;
+                            if (!string.IsNullOrWhiteSpace(Model.PrimaryKeyColumn))
+                            {
+                                row.TryGetValue(Model.PrimaryKeyColumn, out rowPkVal);
+                            }
+                            var isActiveRow = !string.IsNullOrWhiteSpace(rowPkVal) && string.Equals(rowPkVal, Model.SelectedRecordKey, StringComparison.OrdinalIgnoreCase);
+
+                            <tr class="@(isActiveRow ? "table-primary" : "")">
                                 @foreach (var colName in Model.Records.Columns)
                                 {
                                     row.TryGetValue(colName, out var cellVal);
                                     <td>@(cellVal ?? "—")</td>
+                                }
+                                @if (!string.IsNullOrWhiteSpace(Model.PrimaryKeyColumn))
+                                {
+                                    <td class="text-end text-nowrap">
+                                        @if (!string.IsNullOrWhiteSpace(rowPkVal))
+                                        {
+                                            <a asp-controller="WabTableFormDesignerUi"
+                                               asp-action="Index"
+                                               asp-route-tableId="@Model.ActiveTable.Id"
+                                               asp-route-recordKey="@rowPkVal"
+                                               class="btn @(isActiveRow ? "btn-primary" : "btn-outline-primary") btn-sm py-0">
+                                                <i class="bi bi-pencil me-1"></i>@(isActiveRow ? "Editing" : "Edit")
+                                            </a>
+                                        }
+                                    </td>
                                 }
                             </tr>
                         }
@@ -302,16 +378,1055 @@ else
             });
 
             const activeTableId = '@(Model.ActiveTable?.Id.ToString() ?? string.Empty)';
-            const cascadeApi = window.initWabCascadeDropdowns({
+            if (!activeTableId) return;
+
+            const antiForgeryToken = document.querySelector('#mainTableEntryForm input[name="__RequestVerificationToken"]')?.value || '';
+            const selectedRecordKey = @Html.Raw(JsonSerializer.Serialize(Model.SelectedRecordKey, jsonOpts));
+            const selectedParentRow = @Html.Raw(selectedRowJson);
+            const initialChildSections = @Html.Raw(childSectionsJson);
+            const canSave = @(canSave ? "true" : "false");
+
+            const esc = (val) => String(val ?? '')
+                .replaceAll('&', '&amp;')
+                .replaceAll('<', '&lt;')
+                .replaceAll('>', '&gt;')
+                .replaceAll('"', '&quot;')
+                .replaceAll("'", '&#39;');
+
+            const showToast = (message, kind = 'success') => {
+                const host = document.getElementById('formDesignerToastHost');
+                if (!host) return;
+                const el = document.createElement('div');
+                el.className = `toast align-items-center text-bg-${kind === 'error' ? 'danger' : 'success'} border-0`;
+                el.innerHTML = `<div class="d-flex"><div class="toast-body">${esc(message)}</div><button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button></div>`;
+                host.appendChild(el);
+                const toast = bootstrap.Toast.getOrCreateInstance(el, { delay: 4000 });
+                el.addEventListener('hidden.bs.toast', () => el.remove());
+                toast.show();
+            };
+
+            const getCaseInsensitiveVal = (obj, colName) => {
+                if (!obj || !colName) return null;
+                if (Object.prototype.hasOwnProperty.call(obj, colName)) return obj[colName];
+                const found = Object.keys(obj).find(k => k.toLowerCase() === colName.toLowerCase());
+                return found ? obj[found] : null;
+            };
+
+            const formatForDatetimeLocal = (raw) => {
+                if (!raw) return '';
+                const d = new Date(raw);
+                if (Number.isNaN(d.getTime())) return String(raw).replace(' ', 'T').slice(0, 16);
+                const pad = (n) => String(n).padStart(2, '0');
+                return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+            };
+
+            const applyFieldValue = (el, rawVal) => {
+                if (!el) return;
+                if (el.type === 'checkbox') {
+                    const normalized = String(rawVal ?? '').trim().toLowerCase();
+                    el.checked = normalized === 'true' || normalized === 't' || normalized === '1' || normalized === 'yes';
+                } else if (el.type === 'datetime-local') {
+                    el.value = formatForDatetimeLocal(rawVal);
+                } else if (el.type === 'date') {
+                    el.value = rawVal ? String(rawVal).slice(0, 10) : '';
+                } else if (el.type === 'time') {
+                    el.value = rawVal ? String(rawVal).slice(0, 8) : '';
+                } else {
+                    el.value = rawVal ?? '';
+                }
+            };
+
+            const parentCascadeApi = window.initWabCascadeDropdowns({
                 endpointBase: '/Wab/FormDesigner',
                 tableId: activeTableId,
-                selector: 'select.wab-fk-select'
+                selector: '#mainTableEntryForm select.wab-fk-select'
             });
 
-            const formEl = document.querySelector('select.wab-fk-select')?.closest('form');
+            if (selectedParentRow) {
+                document.querySelectorAll('#mainTableEntryForm .parent-field-input').forEach(el => {
+                    if (el.classList.contains('wab-fk-select')) return;
+                    const colName = el.dataset.colName || el.name;
+                    applyFieldValue(el, getCaseInsensitiveVal(selectedParentRow, colName));
+                });
+                parentCascadeApi?.hydrateValues((colName) => getCaseInsensitiveVal(selectedParentRow, colName));
+            }
+
+            const formEl = document.getElementById('mainTableEntryForm');
             formEl?.addEventListener('reset', () => {
-                window.setTimeout(() => cascadeApi?.resetAllChildren(), 0);
+                window.setTimeout(() => parentCascadeApi?.resetAllChildren(), 0);
             });
+
+            const formatBytes = (bytes) => {
+                const n = Number(bytes || 0);
+                if (n < 1024) return `${n} B`;
+                if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+                return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+            };
+
+            const DEFAULT_JSON_FORM_SCHEMA = {
+                formId: 'dynamic_submission_form',
+                allowCustomSections: true,
+                sections: [
+                    {
+                        key: 'invoice',
+                        label: 'Invoice',
+                        enabled: true,
+                        repeatable: true,
+                        minItems: 0,
+                        maxItems: 10,
+                        addButtonText: '+ Add Invoice',
+                        fields: [
+                            { name: 'invoice_number', label: 'Invoice Number', type: 'text', placeholder: 'e.g., INV-2026-001', required: true },
+                            { name: 'vendor_name', label: 'Vendor Name', type: 'text', placeholder: 'e.g., Acme Corp', required: true },
+                            { name: 'invoice_files', label: 'Invoice Documents', type: 'file', required: true, multiple: true, minFiles: 1, maxFiles: 5, acceptedTypes: ['.pdf', '.png', '.jpg'], maxSizeMB: 10 }
+                        ]
+                    },
+                    {
+                        key: 'screenshot',
+                        label: 'Screenshot',
+                        enabled: true,
+                        repeatable: false,
+                        fields: [
+                            { name: 'screenshot_files', label: 'Upload Screenshot(s)', type: 'file', required: false, multiple: true, minFiles: 1, maxFiles: 3, acceptedTypes: ['.png', '.jpg', '.webp'], maxSizeMB: 5 }
+                        ]
+                    },
+                    {
+                        key: 'message',
+                        label: 'Message',
+                        enabled: true,
+                        repeatable: true,
+                        minItems: 0,
+                        maxItems: 5,
+                        addButtonText: '+ Add Message',
+                        fields: [
+                            { name: 'subject', label: 'Subject', type: 'text', placeholder: 'Enter subject', required: true },
+                            { name: 'recipient', label: 'Recipient', type: 'text', placeholder: 'Name or email', required: false },
+                            { name: 'body', label: 'Message Body', type: 'textarea', placeholder: 'Write your message...', required: true }
+                        ]
+                    }
+                ]
+            };
+
+            const parseColumnSchema = (raw) => {
+                if (!raw || !raw.trim()) return JSON.parse(JSON.stringify(DEFAULT_JSON_FORM_SCHEMA));
+                const trimmed = raw.trim();
+                if (trimmed.startsWith('{')) {
+                    try {
+                        const parsed = JSON.parse(trimmed);
+                        if (parsed && Array.isArray(parsed.sections)) {
+                            return {
+                                formId: parsed.formId || 'dynamic_submission_form',
+                                allowCustomSections: parsed.allowCustomSections !== false,
+                                sections: parsed.sections.map(s => ({ ...s, fields: Array.isArray(s.fields) ? s.fields : [] }))
+                            };
+                        }
+                    } catch {
+                        return JSON.parse(JSON.stringify(DEFAULT_JSON_FORM_SCHEMA));
+                    }
+                }
+                const keys = trimmed.split(',').map(s => s.trim()).filter(Boolean);
+                if (keys.length === 0) return JSON.parse(JSON.stringify(DEFAULT_JSON_FORM_SCHEMA));
+                return {
+                    formId: 'dynamic_submission_form',
+                    allowCustomSections: true,
+                    sections: keys.map(k => ({
+                        key: k.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'section',
+                        label: k,
+                        enabled: true,
+                        repeatable: true,
+                        minItems: 0,
+                        maxItems: 20,
+                        addButtonText: `+ Add ${k}`,
+                        fields: [
+                            { name: 'name', label: 'Name', type: 'text', placeholder: 'Display name', required: false },
+                            { name: 'description', label: 'Description', type: 'text', placeholder: 'Optional description', required: false },
+                            { name: 'files', label: 'Files', type: 'file', required: true, multiple: true, minFiles: 1, maxFiles: 10, acceptedTypes: ['.pdf', '.png', '.jpg', '.jpeg', '.webp', '.docx', '.xlsx'], maxSizeMB: 10 }
+                        ]
+                    }))
+                };
+            };
+
+            const jsonAttachmentWidgets = [];
+            document.querySelectorAll('.json-att-widget').forEach(widget => {
+                const colName = widget.dataset.colName || '';
+                const hiddenEl = document.getElementById(widget.dataset.targetInput || '');
+                const baseSchema = parseColumnSchema(widget.dataset.jsonSchema || '');
+                let schema = JSON.parse(JSON.stringify(baseSchema));
+                let showRawJson = false;
+                let showCustomAdder = false;
+
+                const createEmptyItem = (sec) => {
+                    const item = {};
+                    (sec.fields || []).forEach(f => {
+                        if (f.type === 'file') item[f.name] = [];
+                        else if (f.type === 'checkbox') item[f.name] = false;
+                        else item[f.name] = '';
+                    });
+                    return item;
+                };
+
+                const isItemMeaningfullyEmpty = (sec, item) => {
+                    if (!item || typeof item !== 'object') return true;
+                    return (sec.fields || []).every(f => {
+                        const v = item[f.name];
+                        if (f.type === 'file') return !Array.isArray(v) || v.length === 0;
+                        if (f.type === 'checkbox') return v !== true;
+                        return v === undefined || v === null || String(v).trim() === '';
+                    });
+                };
+
+                const parseInitialData = () => {
+                    const nextData = {};
+                    schema = JSON.parse(JSON.stringify(baseSchema));
+
+                    let parsed = {};
+                    const raw = hiddenEl?.value?.trim() || '';
+                    if (raw) {
+                        try {
+                            const obj = JSON.parse(raw);
+                            if (obj && typeof obj === 'object' && !Array.isArray(obj)) parsed = obj;
+                        } catch {
+                            parsed = {};
+                        }
+                    }
+
+                    // Restore any custom keys found in saved JSONB data that aren't in baseSchema.sections
+                    for (const [key, val] of Object.entries(parsed)) {
+                        if (!schema.sections.some(s => s.key === key)) {
+                            const isArr = Array.isArray(val);
+                            const sample = isArr ? (val[0] || {}) : (val && typeof val === 'object' ? val : {});
+                            const inferredFields = Object.keys(sample).map(fk => {
+                                const fv = sample[fk];
+                                if (Array.isArray(fv)) {
+                                    return { name: fk, label: fk, type: 'file', required: false, multiple: true, acceptedTypes: ['.pdf', '.png', '.jpg'], maxSizeMB: 10 };
+                                }
+                                if (typeof fv === 'boolean') return { name: fk, label: fk, type: 'checkbox', required: false };
+                                return { name: fk, label: fk, type: 'text', required: false };
+                            });
+                            if (inferredFields.length === 0) {
+                                inferredFields.push({ name: 'files', label: 'Files', type: 'file', required: false, multiple: true, acceptedTypes: ['.pdf', '.png', '.jpg'], maxSizeMB: 10 });
+                            }
+                            schema.sections.push({
+                                key,
+                                label: key,
+                                enabled: true,
+                                repeatable: isArr,
+                                minItems: 0,
+                                maxItems: 20,
+                                addButtonText: `+ Add ${key}`,
+                                fields: inferredFields,
+                                isCustom: true
+                            });
+                        }
+                    }
+
+                    schema.sections.forEach(sec => {
+                        if (sec.enabled === false) return;
+                        const existing = parsed[sec.key];
+                        if (sec.repeatable) {
+                            let arr = Array.isArray(existing) ? existing.map(x => ({ ...createEmptyItem(sec), ...(x || {}) })) : [];
+                            const minItems = Number(sec.minItems || 0);
+                            while (arr.length < minItems) arr.push(createEmptyItem(sec));
+                            nextData[sec.key] = arr;
+                        } else {
+                            nextData[sec.key] = existing && typeof existing === 'object' && !Array.isArray(existing)
+                                ? { ...createEmptyItem(sec), ...existing }
+                                : createEmptyItem(sec);
+                        }
+                    });
+
+                    return nextData;
+                };
+
+                let formData = parseInitialData();
+
+                const buildCleanOutput = () => {
+                    const output = {};
+                    schema.sections.forEach(sec => {
+                        if (sec.enabled === false) return;
+                        const val = formData[sec.key];
+                        if (sec.repeatable) {
+                            const arr = Array.isArray(val) ? val : [];
+                            const nonEmpty = arr.filter(item => !isItemMeaningfullyEmpty(sec, item));
+                            if (nonEmpty.length > 0) output[sec.key] = nonEmpty;
+                        } else if (val && !isItemMeaningfullyEmpty(sec, val)) {
+                            output[sec.key] = val;
+                        }
+                    });
+                    return output;
+                };
+
+                const syncHidden = () => {
+                    if (!hiddenEl) return;
+                    const clean = buildCleanOutput();
+                    hiddenEl.value = Object.keys(clean).length > 0 ? JSON.stringify(clean) : '';
+                };
+
+                const renderFieldControl = (sec, item, itemIdx, fld) => {
+                    const val = item[fld.name];
+                    const commonAttrs = `data-sec-key="${esc(sec.key)}" data-item-idx="${itemIdx}" data-fld-name="${esc(fld.name)}"`;
+
+                    if (fld.type === 'file') {
+                        const files = Array.isArray(val) ? val : [];
+                        const acceptStr = Array.isArray(fld.acceptedTypes) ? fld.acceptedTypes.join(',') : '.pdf,.png,.jpg';
+                        const isMulti = fld.multiple !== false;
+                        const maxFiles = fld.maxFiles ? Number(fld.maxFiles) : null;
+                        const canAddMore = canSave && (!maxFiles || files.length < maxFiles) && (isMulti || files.length === 0);
+
+                        const fileRowsHtml = files.map((f, fIdx) => `
+                            <div class="d-flex align-items-center justify-content-between gap-1 px-2 py-0 border rounded bg-light" style="font-size:0.78rem;">
+                                <a href="${esc(f.downloadUrl || `/Wab/FormDesigner/Attachments/${f.attachmentId}`)}" target="_blank" class="text-decoration-none text-truncate" style="max-width:190px;" title="${esc(f.fileName)}">
+                                    <i class="bi bi-paperclip me-1"></i>${esc(f.fileName)}
+                                </a>
+                                <span class="d-inline-flex align-items-center gap-1 flex-shrink-0">
+                                    <span class="text-muted" style="font-size:0.7rem;">${formatBytes(f.sizeBytes)}</span>
+                                    ${canSave ? `<button type="button" class="btn btn-link text-danger p-0 lh-1 jf-btn-del-file" ${commonAttrs} data-file-idx="${fIdx}" title="Delete file" style="font-size:0.9rem;">&times;</button>` : ''}
+                                </span>
+                            </div>`).join('');
+
+                        return `
+                            <div class="d-flex flex-column gap-1">
+                                ${fileRowsHtml}
+                                ${canAddMore ? `
+                                    <div class="d-flex align-items-center gap-2 flex-wrap">
+                                        <label class="btn btn-outline-primary btn-sm py-0 px-2 mb-0" style="font-size:0.76rem;cursor:pointer;">
+                                            <i class="bi bi-upload me-1"></i>${isMulti ? 'Upload Files' : 'Upload File'}
+                                            <input type="file" class="d-none jf-file-input" ${commonAttrs} ${isMulti ? 'multiple' : ''} accept="${esc(acceptStr)}" />
+                                        </label>
+                                        <span class="text-muted" style="font-size:0.7rem;">${esc(acceptStr)} &le;${fld.maxSizeMB ?? 10}MB${maxFiles ? ` (${files.length}/${maxFiles})` : ''}</span>
+                                    </div>` : (files.length === 0 ? '<span class="text-muted small">—</span>' : '')}
+                            </div>`;
+                    }
+
+                    if (fld.type === 'textarea') {
+                        return `<textarea rows="1" class="form-control form-control-sm jf-input" ${commonAttrs} placeholder="${esc(fld.placeholder || '')}" ${!canSave ? 'disabled' : ''}>${esc(val ?? '')}</textarea>`;
+                    }
+                    if (fld.type === 'checkbox') {
+                        return `<input type="checkbox" class="form-check-input jf-input" ${commonAttrs} ${val ? 'checked' : ''} ${!canSave ? 'disabled' : ''} />`;
+                    }
+                    const htmlType = fld.type === 'number' || fld.type === 'date' ? fld.type : 'text';
+                    return `<input type="${htmlType}" ${htmlType === 'number' ? 'step="any"' : ''} class="form-control form-control-sm jf-input" ${commonAttrs} value="${esc(val ?? '')}" placeholder="${esc(fld.placeholder || '')}" ${!canSave ? 'disabled' : ''} />`;
+                };
+
+                const renderWidget = () => {
+                    const enabledSections = schema.sections.filter(s => s.enabled !== false);
+
+                    const sectionsHtml = enabledSections.map(sec => {
+                        const isRep = !!sec.repeatable;
+                        const fields = sec.fields || [];
+                        const items = isRep ? (formData[sec.key] || []) : [formData[sec.key] || createEmptyItem(sec)];
+                        const minItems = Number(sec.minItems || 0);
+                        const maxItems = sec.maxItems ? Number(sec.maxItems) : null;
+                        const canAddItem = canSave && isRep && (!maxItems || items.length < maxItems);
+                        const totalCols = (isRep ? 1 : 0) + fields.length + (canSave ? 1 : 0);
+
+                        const headerRowHtml = `
+                            <tr>
+                                ${isRep ? '<th class="text-center text-muted small" style="width:36px;">#</th>' : ''}
+                                ${fields.map(fld => `
+                                    <th class="small fw-semibold text-nowrap">
+                                        ${esc(fld.label || fld.name)}${fld.required ? '<span class="text-danger ms-1">*</span>' : ''}
+                                    </th>`).join('')}
+                                ${canSave ? '<th class="text-center small fw-semibold" style="width:84px;">Delete</th>' : ''}
+                            </tr>`;
+
+                        const rowsHtml = items.length === 0
+                            ? `<tr><td colspan="${Math.max(1, totalCols)}" class="text-center text-muted small py-2">No ${esc(sec.label || sec.key)} rows yet. Click <strong>${esc(sec.addButtonText || `+ Add ${sec.label || sec.key}`)}</strong> to add one.</td></tr>`
+                            : items.map((item, idx) => {
+                                const canDeleteRow = isRep && items.length > minItems;
+                                const isEmptyRow = isItemMeaningfullyEmpty(sec, item);
+                                return `
+                                    <tr data-sec-key="${esc(sec.key)}" data-item-idx="${idx}">
+                                        ${isRep ? `<td class="text-center text-muted small fw-semibold">${idx + 1}</td>` : ''}
+                                        ${fields.map(fld => {
+                                            const minWidthStyle = fld.type === 'file'
+                                                ? 'min-width:240px;'
+                                                : fld.type === 'textarea'
+                                                    ? 'min-width:200px;'
+                                                    : fld.type === 'checkbox'
+                                                        ? 'width:70px;'
+                                                        : 'min-width:140px;';
+                                            return `<td class="${fld.type === 'checkbox' ? 'text-center' : ''}" style="${minWidthStyle}">${renderFieldControl(sec, item, idx, fld)}</td>`;
+                                        }).join('')}
+                                        ${canSave ? `
+                                            <td class="text-center">
+                                                ${canDeleteRow
+                                                    ? `<button type="button" class="btn btn-outline-danger btn-sm py-0 px-2 jf-btn-del-item" data-sec-key="${esc(sec.key)}" data-item-idx="${idx}" title="Delete row"><i class="bi bi-trash me-1"></i>Delete</button>`
+                                                    : `<button type="button" class="btn btn-outline-danger btn-sm py-0 px-2 jf-btn-clear-item" data-sec-key="${esc(sec.key)}" data-item-idx="${idx}" ${isEmptyRow ? 'disabled' : ''} title="Clear row"><i class="bi bi-trash me-1"></i>Delete</button>`}
+                                            </td>` : ''}
+                                    </tr>`;
+                            }).join('');
+
+                        return `
+                            <div class="border rounded bg-white mb-2 overflow-hidden">
+                                <div class="px-2 py-1 bg-body-tertiary border-bottom d-flex flex-wrap align-items-center justify-content-between gap-2">
+                                    <div>
+                                        <span class="fw-semibold small">${esc(sec.label || sec.key)}</span>
+                                        <code class="ms-1 text-muted" style="font-size:0.72rem;">${esc(sec.key)}</code>
+                                        <span class="badge text-bg-light border ms-1" style="font-size:0.7rem;">${isRep ? `${items.length} row(s)` : 'Single'}</span>
+                                    </div>
+                                    <div class="d-flex gap-1">
+                                        ${canAddItem ? `<button type="button" class="btn btn-outline-primary btn-sm py-0 px-2 jf-btn-add-item" style="font-size:0.78rem;" data-sec-key="${esc(sec.key)}">${esc(sec.addButtonText || `+ Add ${sec.label || sec.key}`)}</button>` : ''}
+                                        ${canSave && sec.isCustom ? `<button type="button" class="btn btn-outline-danger btn-sm py-0 px-2 jf-btn-del-custom-sec" style="font-size:0.78rem;" data-sec-key="${esc(sec.key)}" title="Remove custom section">&times;</button>` : ''}
+                                    </div>
+                                </div>
+                                <div class="table-responsive">
+                                    <table class="table table-sm table-bordered table-hover align-middle mb-0">
+                                        <thead class="table-light">${headerRowHtml}</thead>
+                                        <tbody>${rowsHtml}</tbody>
+                                    </table>
+                                </div>
+                            </div>`;
+                    }).join('');
+
+                    const customAdderHtml = (canSave && schema.allowCustomSections) ? `
+                        <div class="mt-2">
+                            ${!showCustomAdder ? `
+                                <button type="button" class="btn btn-outline-secondary btn-sm jf-btn-open-custom">
+                                    <i class="bi bi-plus-circle me-1"></i>Add Custom Section (e.g. Manual, Warranty)
+                                </button>
+                            ` : `
+                                <div class="border rounded bg-white p-3">
+                                    <div class="fw-semibold small mb-2">Add Custom Section to JSON</div>
+                                    <div class="row g-2 align-items-end">
+                                        <div class="col-md-4">
+                                            <label class="form-label small mb-1">Section Name <span class="text-danger">*</span></label>
+                                            <input type="text" class="form-control form-control-sm jf-custom-label" placeholder="e.g. Manual, Warranty" />
+                                        </div>
+                                        <div class="col-md-3">
+                                            <label class="form-label small mb-1">Fields Preset</label>
+                                            <select class="form-select form-select-sm jf-custom-preset">
+                                                <option value="title_file">Title + Multiple Files</option>
+                                                <option value="file_only">Multiple Files Only</option>
+                                                <option value="text_notes">Title + Description + Files</option>
+                                            </select>
+                                        </div>
+                                        <div class="col-md-2">
+                                            <div class="form-check mb-1">
+                                                <input type="checkbox" class="form-check-input jf-custom-rep" id="jfCustRep_${esc(colName)}" checked />
+                                                <label class="form-check-label small" for="jfCustRep_${esc(colName)}">Repeatable</label>
+                                            </div>
+                                        </div>
+                                        <div class="col-md-3 d-flex gap-1">
+                                            <button type="button" class="btn btn-primary btn-sm jf-btn-save-custom">Add</button>
+                                            <button type="button" class="btn btn-outline-secondary btn-sm jf-btn-cancel-custom">Cancel</button>
+                                        </div>
+                                    </div>
+                                </div>`}
+                        </div>` : '';
+
+                    const cleanJson = buildCleanOutput();
+                    const footerHtml = ``;
+
+                    widget.innerHTML = `${sectionsHtml}${footerHtml}`;
+
+                    widget.querySelectorAll('.jf-btn-add-item').forEach(btn => {
+                        btn.addEventListener('click', () => {
+                            const sec = schema.sections.find(s => s.key === btn.dataset.secKey);
+                            if (!sec) return;
+                            if (!Array.isArray(formData[sec.key])) formData[sec.key] = [];
+                            formData[sec.key].push(createEmptyItem(sec));
+                            syncHidden();
+                            renderWidget();
+                        });
+                    });
+
+                    widget.querySelectorAll('.jf-btn-del-item').forEach(btn => {
+                        btn.addEventListener('click', () => {
+                            const sec = schema.sections.find(s => s.key === btn.dataset.secKey);
+                            const idx = Number(btn.dataset.itemIdx);
+                            if (!sec || !Array.isArray(formData[sec.key])) return;
+                            const [removed] = formData[sec.key].splice(idx, 1);
+                            (sec.fields || []).filter(f => f.type === 'file').forEach(f => {
+                                (removed?.[f.name] || []).forEach(att => {
+                                    if (att?.attachmentId) {
+                                        fetch(`/Wab/FormDesigner/Attachments/${encodeURIComponent(att.attachmentId)}`, {
+                                            method: 'DELETE',
+                                            headers: { 'RequestVerificationToken': antiForgeryToken }
+                                        }).catch(() => {});
+                                    }
+                                });
+                            });
+                            syncHidden();
+                            renderWidget();
+                        });
+                    });
+
+                    widget.querySelectorAll('.jf-btn-clear-item').forEach(btn => {
+                        btn.addEventListener('click', () => {
+                            const sec = schema.sections.find(s => s.key === btn.dataset.secKey);
+                            const idx = Number(btn.dataset.itemIdx);
+                            if (!sec) return;
+                            const target = sec.repeatable ? formData[sec.key]?.[idx] : formData[sec.key];
+                            if (!target) return;
+                            (sec.fields || []).filter(f => f.type === 'file').forEach(f => {
+                                (target?.[f.name] || []).forEach(att => {
+                                    if (att?.attachmentId) {
+                                        fetch(`/Wab/FormDesigner/Attachments/${encodeURIComponent(att.attachmentId)}`, {
+                                            method: 'DELETE',
+                                            headers: { 'RequestVerificationToken': antiForgeryToken }
+                                        }).catch(() => {});
+                                    }
+                                });
+                            });
+                            if (sec.repeatable) formData[sec.key][idx] = createEmptyItem(sec);
+                            else formData[sec.key] = createEmptyItem(sec);
+                            syncHidden();
+                            renderWidget();
+                        });
+                    });
+
+                    widget.querySelectorAll('.jf-input').forEach(inp => {
+                        const eventName = inp.type === 'checkbox' ? 'change' : 'input';
+                        inp.addEventListener(eventName, () => {
+                            const sec = schema.sections.find(s => s.key === inp.dataset.secKey);
+                            if (!sec) return;
+                            const item = sec.repeatable ? formData[sec.key]?.[Number(inp.dataset.itemIdx)] : formData[sec.key];
+                            if (!item) return;
+                            item[inp.dataset.fldName] = inp.type === 'checkbox' ? inp.checked : inp.value;
+                            syncHidden();
+                            const clearBtn = inp.closest('tr')?.querySelector('.jf-btn-clear-item');
+                            if (clearBtn) clearBtn.disabled = isItemMeaningfullyEmpty(sec, item);
+                            if (showRawJson) {
+                                const pre = widget.querySelector('pre');
+                                if (pre) pre.textContent = JSON.stringify(buildCleanOutput(), null, 2);
+                            }
+                        });
+                    });
+
+                    widget.querySelectorAll('.jf-file-input').forEach(inp => {
+                        inp.addEventListener('change', async () => {
+                            if (!inp.files || inp.files.length === 0) return;
+                            const secKey = inp.dataset.secKey;
+                            const itemIdx = Number(inp.dataset.itemIdx);
+                            const fldName = inp.dataset.fldName;
+                            const sec = schema.sections.find(s => s.key === secKey);
+                            const fld = sec?.fields?.find(f => f.name === fldName);
+                            const item = sec?.repeatable ? formData[secKey]?.[itemIdx] : formData[secKey];
+                            if (!sec || !fld || !item) return;
+
+                            const currentFiles = Array.isArray(item[fldName]) ? item[fldName] : [];
+                            if (fld.maxFiles && currentFiles.length + inp.files.length > Number(fld.maxFiles)) {
+                                showToast(`Maximum ${fld.maxFiles} file(s) allowed for ${fld.label || fldName}.`, 'error');
+                                inp.value = '';
+                                return;
+                            }
+
+                            const fd = new FormData();
+                            fd.append('columnName', colName);
+                            fd.append('attachmentType', secKey);
+                            fd.append('fieldName', fldName);
+                            if (selectedRecordKey) fd.append('recordKey', selectedRecordKey);
+                            Array.from(inp.files).forEach(f => fd.append('files', f));
+
+                            inp.disabled = true;
+                            try {
+                                const resp = await fetch(`/Wab/FormDesigner/${encodeURIComponent(activeTableId)}/JsonColumnUpload`, {
+                                    method: 'POST',
+                                    headers: { 'RequestVerificationToken': antiForgeryToken },
+                                    body: fd
+                                });
+                                const data = await resp.json().catch(() => ({}));
+                                if (!resp.ok) {
+                                    showToast(data.error || 'Failed to upload file(s).', 'error');
+                                    return;
+                                }
+                                const uploaded = Array.isArray(data) ? data : [];
+                                if (!Array.isArray(item[fldName])) item[fldName] = [];
+                                item[fldName].push(...uploaded.map(u => ({
+                                    attachmentId: u.attachmentId,
+                                    fileName: u.fileName,
+                                    contentType: u.contentType,
+                                    sizeBytes: u.sizeBytes,
+                                    downloadUrl: u.downloadUrl,
+                                    uploadedAt: u.uploadedAt
+                                })));
+                                syncHidden();
+                                renderWidget();
+                                showToast(`Uploaded ${uploaded.length} file(s).`);
+                            } finally {
+                                inp.disabled = false;
+                            }
+                        });
+                    });
+
+                    widget.querySelectorAll('.jf-btn-del-file').forEach(btn => {
+                        btn.addEventListener('click', () => {
+                            const sec = schema.sections.find(s => s.key === btn.dataset.secKey);
+                            const item = sec?.repeatable ? formData[sec.key]?.[Number(btn.dataset.itemIdx)] : formData[sec.key];
+                            const arr = item?.[btn.dataset.fldName];
+                            const fIdx = Number(btn.dataset.fileIdx);
+                            if (!Array.isArray(arr) || !arr[fIdx]) return;
+                            const [removed] = arr.splice(fIdx, 1);
+                            syncHidden();
+                            renderWidget();
+                            if (removed?.attachmentId) {
+                                fetch(`/Wab/FormDesigner/Attachments/${encodeURIComponent(removed.attachmentId)}`, {
+                                    method: 'DELETE',
+                                    headers: { 'RequestVerificationToken': antiForgeryToken }
+                                }).catch(() => {});
+                            }
+                        });
+                    });
+
+                    widget.querySelector('.jf-btn-open-custom')?.addEventListener('click', () => { showCustomAdder = true; renderWidget(); });
+                    widget.querySelector('.jf-btn-cancel-custom')?.addEventListener('click', () => { showCustomAdder = false; renderWidget(); });
+                    widget.querySelector('.jf-btn-save-custom')?.addEventListener('click', () => {
+                        const rawLabel = (widget.querySelector('.jf-custom-label')?.value || '').trim();
+                        const preset = widget.querySelector('.jf-custom-preset')?.value || 'title_file';
+                        const isRep = !!widget.querySelector('.jf-custom-rep')?.checked;
+                        const cleanKey = rawLabel.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+                        if (!rawLabel || !cleanKey) {
+                            showToast('Enter a valid section name.', 'error');
+                            return;
+                        }
+                        if (schema.sections.some(s => s.key === cleanKey)) {
+                            showToast(`Section key '${cleanKey}' already exists.`, 'error');
+                            return;
+                        }
+                        const fields = preset === 'file_only'
+                            ? [{ name: 'files', label: `${rawLabel} Files`, type: 'file', required: false, multiple: true, acceptedTypes: ['.pdf', '.png', '.jpg', '.webp'], maxSizeMB: 10 }]
+                            : preset === 'text_notes'
+                                ? [
+                                    { name: 'title', label: 'Title', type: 'text', placeholder: 'Enter title', required: false },
+                                    { name: 'description', label: 'Description', type: 'textarea', placeholder: 'Enter description', required: false },
+                                    { name: 'files', label: 'Files', type: 'file', required: false, multiple: true, acceptedTypes: ['.pdf', '.png', '.jpg', '.docx'], maxSizeMB: 10 }
+                                  ]
+                                : [
+                                    { name: 'title', label: 'Title', type: 'text', placeholder: 'Enter title', required: false },
+                                    { name: 'files', label: 'Files', type: 'file', required: false, multiple: true, acceptedTypes: ['.pdf', '.png', '.jpg', '.docx'], maxSizeMB: 10 }
+                                  ];
+                        const newSec = {
+                            key: cleanKey,
+                            label: rawLabel,
+                            enabled: true,
+                            repeatable: isRep,
+                            minItems: 0,
+                            maxItems: 20,
+                            addButtonText: `+ Add ${rawLabel}`,
+                            fields,
+                            isCustom: true
+                        };
+                        schema.sections.push(newSec);
+                        formData[cleanKey] = isRep ? [createEmptyItem(newSec)] : createEmptyItem(newSec);
+                        showCustomAdder = false;
+                        syncHidden();
+                        renderWidget();
+                    });
+
+                    widget.querySelectorAll('.jf-btn-del-custom-sec').forEach(btn => {
+                        btn.addEventListener('click', () => {
+                            const key = btn.dataset.secKey;
+                            schema.sections = schema.sections.filter(s => s.key !== key);
+                            delete formData[key];
+                            syncHidden();
+                            renderWidget();
+                        });
+                    });
+
+                    widget.querySelector('.jf-btn-toggle-raw')?.addEventListener('click', () => {
+                        showRawJson = !showRawJson;
+                        renderWidget();
+                    });
+                };
+
+                syncHidden();
+                renderWidget();
+
+                const validateWidget = () => {
+                    for (const sec of schema.sections.filter(s => s.enabled !== false)) {
+                        const val = formData[sec.key];
+                        if (sec.repeatable) {
+                            const arr = Array.isArray(val) ? val : [];
+                            if (sec.minItems && arr.length < Number(sec.minItems)) {
+                                return `${sec.label}: at least ${sec.minItems} item(s) required.`;
+                            }
+                            for (let i = 0; i < arr.length; i++) {
+                                const item = arr[i];
+                                if (isItemMeaningfullyEmpty(sec, item) && Number(sec.minItems || 0) === 0) continue;
+                                for (const f of (sec.fields || [])) {
+                                    if (f.type === 'file') {
+                                        const count = Array.isArray(item[f.name]) ? item[f.name].length : 0;
+                                        if (f.required && count === 0) return `${sec.label} #${i + 1}: ${f.label || f.name} is required.`;
+                                        if (f.minFiles && count > 0 && count < Number(f.minFiles)) return `${sec.label} #${i + 1}: upload at least ${f.minFiles} file(s) for ${f.label}.`;
+                                    } else if (f.required && (item[f.name] === undefined || item[f.name] === null || String(item[f.name]).trim() === '')) {
+                                        return `${sec.label} #${i + 1}: ${f.label || f.name} is required.`;
+                                    }
+                                }
+                            }
+                        } else if (val && !isItemMeaningfullyEmpty(sec, val)) {
+                            for (const f of (sec.fields || [])) {
+                                if (f.type === 'file') {
+                                    const count = Array.isArray(val[f.name]) ? val[f.name].length : 0;
+                                    if (f.required && count === 0) return `${sec.label}: ${f.label || f.name} is required.`;
+                                    if (f.minFiles && count > 0 && count < Number(f.minFiles)) return `${sec.label}: upload at least ${f.minFiles} file(s) for ${f.label}.`;
+                                } else if (f.required && (val[f.name] === undefined || val[f.name] === null || String(val[f.name]).trim() === '')) {
+                                    return `${sec.label}: ${f.label || f.name} is required.`;
+                                }
+                            }
+                        }
+                    }
+                    if (widget.dataset.required === 'true' && Object.keys(buildCleanOutput()).length === 0) {
+                        return `Please complete at least one section in ${colName}.`;
+                    }
+                    return null;
+                };
+
+                jsonAttachmentWidgets.push({
+                    widget,
+                    reloadFromHidden: () => {
+                        formData = parseInitialData();
+                        syncHidden();
+                        renderWidget();
+                    },
+                    reset: () => {
+                        schema = JSON.parse(JSON.stringify(baseSchema));
+                        formData = parseInitialData();
+                        syncHidden();
+                        renderWidget();
+                    },
+                    validate: validateWidget
+                });
+            });
+
+            if (selectedParentRow) {
+                jsonAttachmentWidgets.forEach(w => w.reloadFromHidden());
+            }
+
+            formEl?.addEventListener('submit', (e) => {
+                for (const w of jsonAttachmentWidgets) {
+                    const err = w.validate();
+                    if (err) {
+                        e.preventDefault();
+                        showToast(err, 'error');
+                        return;
+                    }
+                }
+            });
+
+            formEl?.addEventListener('reset', () => {
+                window.setTimeout(() => jsonAttachmentWidgets.forEach(w => w.reset()), 0);
+            });
+
+            if (!selectedRecordKey || initialChildSections.length === 0) return;
+
+            const sectionState = new Map();
+            initialChildSections.forEach(sData => sectionState.set(sData.section.id, sData));
+
+            const renderChildFieldInput = (sec, col, fkLookups) => {
+                const colName = col.columnName;
+                const displayName = col.displayName || colName;
+                const dt = (col.dataTypeName || '').trim().toUpperCase();
+                const isReq = !col.isNullable && !col.defaultValue;
+                const inputId = `cs_${sec.id}_${colName}`;
+
+                if (col.isForeignKey) {
+                    const hasCascade = !!(col.parentColumnName && col.cascadeFilterColumn);
+                    const parentCol = hasCascade
+                        ? (sec.childFormFields || []).find(f => f.columnName.toLowerCase() === col.parentColumnName.toLowerCase())
+                        : null;
+                    const parentDisp = parentCol ? (parentCol.displayName || parentCol.columnName) : (col.parentColumnName || '');
+                    const rows = (!hasCascade && fkLookups && (fkLookups[colName] || fkLookups[colName.toLowerCase()])) || [];
+                    const opts = rows.map(r => `<option value="${esc(r.keyValue)}">${esc(r.displayLabel)}</option>`).join('');
+                    return `
+                        <select id="${esc(inputId)}"
+                                class="form-select form-select-sm cs-field-input cs-fk-select"
+                                data-col-name="${esc(colName)}"
+                                data-display-name="${esc(displayName)}"
+                                data-cascade-parent="${hasCascade ? esc(col.parentColumnName) : ''}"
+                                data-parent-display="${esc(parentDisp)}"
+                                data-orig-disabled="${!canSave ? 'true' : 'false'}"
+                                ${isReq ? 'required' : ''}
+                                ${!canSave || hasCascade ? 'disabled' : ''}>
+                            <option value="">${hasCascade ? `&mdash; Select ${esc(parentDisp)} first &mdash;` : `&mdash; Select ${esc(displayName)} &mdash;`}</option>
+                            ${opts}
+                        </select>`;
+                }
+
+                if (dt === 'BOOLEAN') {
+                    return `
+                        <div class="form-check form-switch mt-1">
+                            <input id="${esc(inputId)}" type="checkbox" class="form-check-input cs-field-input" data-col-name="${esc(colName)}" ${!canSave ? 'disabled' : ''} />
+                            <label class="form-check-label small" for="${esc(inputId)}">Yes</label>
+                        </div>`;
+                }
+                if (dt === 'DATE') return `<input id="${esc(inputId)}" type="date" class="form-control form-control-sm cs-field-input" data-col-name="${esc(colName)}" ${isReq ? 'required' : ''} ${!canSave ? 'disabled' : ''} />`;
+                if (dt === 'TIME') return `<input id="${esc(inputId)}" type="time" class="form-control form-control-sm cs-field-input" data-col-name="${esc(colName)}" ${isReq ? 'required' : ''} ${!canSave ? 'disabled' : ''} />`;
+                if (dt === 'TIMESTAMP' || dt === 'TIMESTAMPTZ') return `<input id="${esc(inputId)}" type="datetime-local" class="form-control form-control-sm cs-field-input" data-col-name="${esc(colName)}" ${isReq ? 'required' : ''} ${!canSave ? 'disabled' : ''} />`;
+                if (dt === 'SMALLINT' || dt === 'INTEGER' || dt === 'BIGINT') return `<input id="${esc(inputId)}" type="number" step="1" class="form-control form-control-sm cs-field-input" data-col-name="${esc(colName)}" placeholder="${esc(col.defaultValue || '0')}" ${isReq ? 'required' : ''} ${!canSave ? 'disabled' : ''} />`;
+                if (dt === 'NUMERIC' || dt === 'DECIMAL' || dt === 'REAL' || dt === 'DOUBLE PRECISION') return `<input id="${esc(inputId)}" type="number" step="any" class="form-control form-control-sm cs-field-input" data-col-name="${esc(colName)}" placeholder="${esc(col.defaultValue || '0.00')}" ${isReq ? 'required' : ''} ${!canSave ? 'disabled' : ''} />`;
+                if (dt === 'TEXT' || dt === 'JSON' || dt === 'JSONB' || dt === 'XML') return `<textarea id="${esc(inputId)}" rows="2" class="form-control form-control-sm cs-field-input" data-col-name="${esc(colName)}" ${isReq ? 'required' : ''} ${!canSave ? 'disabled' : ''}></textarea>`;
+                return `<input id="${esc(inputId)}" type="text" class="form-control form-control-sm cs-field-input" data-col-name="${esc(colName)}" ${col.length > 0 ? `maxlength="${col.length}"` : ''} placeholder="${esc(col.defaultValue || '')}" ${isReq ? 'required' : ''} ${!canSave ? 'disabled' : ''} />`;
+            };
+
+            const refreshParentRecordDetail = async () => {
+                const resp = await fetch(`/Wab/FormDesigner/${encodeURIComponent(activeTableId)}/RecordDetail?keyValue=${encodeURIComponent(selectedRecordKey)}`);
+                if (!resp.ok) return;
+                const detail = await resp.json();
+                (detail.childSections || []).forEach(sData => {
+                    sectionState.set(sData.section.id, sData);
+                    renderChildSection(sData.section.id);
+                });
+            };
+
+            const uploadFilesForSection = async (secId, childKeyValue, fileList) => {
+                if (!fileList || fileList.length === 0) return;
+                const fd = new FormData();
+                fd.append('parentKeyValue', selectedRecordKey);
+                if (childKeyValue) fd.append('childKeyValue', childKeyValue);
+                Array.from(fileList).forEach(f => fd.append('files', f));
+
+                const resp = await fetch(`/Wab/FormDesigner/${encodeURIComponent(activeTableId)}/Child/${encodeURIComponent(secId)}/Upload`, {
+                    method: 'POST',
+                    headers: { 'RequestVerificationToken': antiForgeryToken },
+                    body: fd
+                });
+                const data = await resp.json().catch(() => ({}));
+                if (!resp.ok) {
+                    showToast(data.error || 'Failed to upload files.', 'error');
+                    return false;
+                }
+                showToast(`Uploaded ${Array.isArray(data) ? data.length : 1} file(s).`);
+                await refreshParentRecordDetail();
+                return true;
+            };
+
+            const renderChildSection = (secId) => {
+                const sData = sectionState.get(secId);
+                const root = document.querySelector(`.cs-section-root[data-section-id="${CSS.escape(secId)}"]`);
+                if (!sData || !root) return;
+
+                const sec = sData.section;
+                const records = sData.records || { columns: [], rows: [] };
+                const pkCol = sec.childPrimaryKeyColumn || '';
+                const attachmentsMap = sData.attachmentsByRecordKey || {};
+
+                const badge = document.querySelector(`.cs-row-count[data-section-id="${CSS.escape(secId)}"]`);
+                if (badge) badge.textContent = records.rows.length;
+
+                const visibleCols = (records.columns || []).filter(c =>
+                    c.toLowerCase() !== (sec.childFkColumnName || '').toLowerCase() &&
+                    (!sec.filterColumnName || c.toLowerCase() !== sec.filterColumnName.toLowerCase()));
+
+                const uploadDropzoneHtml = (sec.supportsUpload && sec.allowAdd && canSave) ? `
+                    <div class="border border-primary-subtle rounded bg-light p-3 mb-3">
+                        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+                            <div>
+                                <div class="fw-semibold small"><i class="bi bi-cloud-arrow-up me-1 text-primary"></i>1-to-Many Quick Upload (${esc(sec.sectionTitle)})</div>
+                                <div class="small text-muted">Select ${sec.allowMultipleFiles ? 'one or multiple files' : 'a file'} (max ${sec.maxFileSizeMb} MB each) to create rows &amp; attach automatically.</div>
+                            </div>
+                            <div class="d-flex align-items-center gap-2">
+                                <input type="file"
+                                       class="form-control form-control-sm cs-bulk-file-input"
+                                       style="max-width: 280px;"
+                                       ${sec.allowMultipleFiles ? 'multiple' : ''}
+                                       accept="${esc(sec.allowedExtensions || '')}" />
+                                <button type="button" class="btn btn-primary btn-sm text-nowrap cs-btn-bulk-upload">
+                                    <i class="bi bi-upload me-1"></i>Upload
+                                </button>
+                            </div>
+                        </div>
+                    </div>` : '';
+
+                const rowsTableHtml = `
+                    <div class="table-responsive border rounded mb-3">
+                        <table class="table table-sm table-striped table-hover align-middle mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    ${visibleCols.map(c => `<th><code>${esc(c)}</code></th>`).join('')}
+                                    ${sec.supportsUpload ? '<th>Attachments</th>' : ''}
+                                    ${canSave && (sec.allowEdit || sec.allowDelete || sec.supportsUpload) ? '<th class="text-end">Actions</th>' : ''}
+                                </tr>
+                            </thead>
+                            <tbody>
+                                ${records.rows.length === 0 ? `
+                                    <tr>
+                                        <td colspan="${visibleCols.length + (sec.supportsUpload ? 1 : 0) + 1}" class="text-center text-muted py-3">
+                                            No items added yet in <strong>${esc(sec.sectionTitle)}</strong>.
+                                        </td>
+                                    </tr>
+                                ` : records.rows.map((row, rIdx) => {
+                                    const rowPk = pkCol ? (getCaseInsensitiveVal(row, pkCol) || '') : '';
+                                    const rowAtts = rowPk ? (getCaseInsensitiveVal(attachmentsMap, rowPk) || []) : [];
+                                    const attHtml = rowAtts.map(a => `
+                                        <span class="badge text-bg-light border d-inline-flex align-items-center gap-1 me-1 mb-1">
+                                            <a href="/Wab/FormDesigner/Attachments/${esc(a.id)}" target="_blank" class="text-decoration-none">
+                                                <i class="bi bi-file-earmark-arrow-down me-1"></i>${esc(a.originalFileName)}
+                                            </a>
+                                            <span class="text-muted">(${formatBytes(a.sizeBytes)})</span>
+                                            ${canSave && sec.allowDelete ? `<button type="button" class="btn-close ms-1 cs-btn-del-att" style="font-size: 0.6rem;" data-att-id="${esc(a.id)}" title="Delete file"></button>` : ''}
+                                        </span>`).join('');
+
+                                    return `
+                                        <tr>
+                                            ${visibleCols.map(c => `<td>${esc(getCaseInsensitiveVal(row, c) ?? '—')}</td>`).join('')}
+                                            ${sec.supportsUpload ? `
+                                                <td>
+                                                    <div>${attHtml || '<span class="text-muted small">No files</span>'}</div>
+                                                    ${canSave && rowPk && (sec.allowMultipleFiles || rowAtts.length === 0) ? `
+                                                        <label class="btn btn-outline-secondary btn-sm py-0 mt-1 mb-0" style="cursor:pointer">
+                                                            <i class="bi bi-paperclip me-1"></i>Attach File${sec.allowMultipleFiles ? 's' : ''}
+                                                            <input type="file" class="d-none cs-row-file-input" data-child-key="${esc(rowPk)}" ${sec.allowMultipleFiles ? 'multiple' : ''} accept="${esc(sec.allowedExtensions || '')}" />
+                                                        </label>` : ''}
+                                                </td>` : ''}
+                                            ${canSave && (sec.allowEdit || sec.allowDelete || sec.supportsUpload) ? `
+                                                <td class="text-end text-nowrap">
+                                                    ${sec.allowEdit && rowPk ? `<button type="button" class="btn btn-outline-primary btn-sm py-0 me-1 cs-btn-edit-row" data-row-idx="${rIdx}">Edit</button>` : ''}
+                                                    ${sec.allowDelete && rowPk ? `<button type="button" class="btn btn-outline-danger btn-sm py-0 cs-btn-del-row" data-child-key="${esc(rowPk)}">Delete</button>` : ''}
+                                                </td>` : ''}
+                                        </tr>`;
+                                }).join('')}
+                            </tbody>
+                        </table>
+                    </div>`;
+
+                const inlineFormHtml = (canSave && (sec.allowAdd || sec.allowEdit)) ? `
+                    <form class="border rounded p-3 cs-row-form">
+                        <input type="hidden" class="cs-edit-child-key" value="" />
+                        <div class="d-flex align-items-center justify-content-between mb-2">
+                            <span class="fw-semibold small cs-row-form-mode">Add New Row to ${esc(sec.sectionTitle)}</span>
+                            <button type="button" class="btn btn-link btn-sm p-0 cs-btn-cancel-row-edit d-none">Cancel Edit</button>
+                        </div>
+                        <div class="row g-2">
+                            ${(sec.childFormFields || []).map(col => `
+                                <div class="col-md-4">
+                                    <label class="form-label small mb-1">
+                                        ${esc(col.displayName || col.columnName)}
+                                        ${!col.isNullable && !col.defaultValue ? '<span class="text-danger">*</span>' : ''}
+                                    </label>
+                                    ${renderChildFieldInput(sec, col, sData.foreignKeyLookups)}
+                                </div>`).join('')}
+                        </div>
+                        <div class="d-flex justify-content-end gap-2 mt-3">
+                            <button type="submit" class="btn btn-primary btn-sm cs-btn-save-row">
+                                <i class="bi bi-plus-circle me-1"></i>Save Row
+                            </button>
+                        </div>
+                    </form>` : '';
+
+                root.innerHTML = `${uploadDropzoneHtml}${rowsTableHtml}${inlineFormHtml}`;
+
+                const childCascadeApi = window.initWabCascadeDropdowns({
+                    endpointBase: '/Wab/FormDesigner',
+                    tableId: sec.childTableId,
+                    selector: `#cs-pane-${CSS.escape(sec.id)} select.cs-fk-select`
+                });
+
+                root.querySelector('.cs-btn-bulk-upload')?.addEventListener('click', async () => {
+                    const input = root.querySelector('.cs-bulk-file-input');
+                    if (!input?.files || input.files.length === 0) {
+                        showToast('Select one or more files first.', 'error');
+                        return;
+                    }
+                    await uploadFilesForSection(sec.id, null, input.files);
+                });
+
+                root.querySelectorAll('.cs-row-file-input').forEach(inp => {
+                    inp.addEventListener('change', async () => {
+                        if (inp.files && inp.files.length > 0) {
+                            await uploadFilesForSection(sec.id, inp.dataset.childKey, inp.files);
+                        }
+                    });
+                });
+
+                root.querySelectorAll('.cs-btn-del-att').forEach(btn => {
+                    btn.addEventListener('click', async () => {
+                        if (!confirm('Delete this uploaded file?')) return;
+                        const resp = await fetch(`/Wab/FormDesigner/Attachments/${encodeURIComponent(btn.dataset.attId)}`, {
+                            method: 'DELETE',
+                            headers: { 'RequestVerificationToken': antiForgeryToken }
+                        });
+                        if (!resp.ok) {
+                            const data = await resp.json().catch(() => ({}));
+                            showToast(data.error || 'Failed to delete attachment.', 'error');
+                            return;
+                        }
+                        showToast('Attachment deleted.');
+                        await refreshParentRecordDetail();
+                    });
+                });
+
+                root.querySelectorAll('.cs-btn-del-row').forEach(btn => {
+                    btn.addEventListener('click', async () => {
+                        if (!confirm('Delete this child row and any attached files?')) return;
+                        const params = new URLSearchParams({
+                            parentKeyValue: selectedRecordKey,
+                            childKeyValue: btn.dataset.childKey
+                        });
+                        const resp = await fetch(`/Wab/FormDesigner/${encodeURIComponent(activeTableId)}/Child/${encodeURIComponent(sec.id)}/Row?${params.toString()}`, {
+                            method: 'DELETE',
+                            headers: { 'RequestVerificationToken': antiForgeryToken }
+                        });
+                        if (!resp.ok) {
+                            const data = await resp.json().catch(() => ({}));
+                            showToast(data.error || 'Failed to delete row.', 'error');
+                            return;
+                        }
+                        showToast('Child row deleted.');
+                        await refreshParentRecordDetail();
+                    });
+                });
+
+                root.querySelectorAll('.cs-btn-edit-row').forEach(btn => {
+                    btn.addEventListener('click', async () => {
+                        const row = records.rows[Number(btn.dataset.rowIdx)];
+                        if (!row || !pkCol) return;
+                        const childKey = getCaseInsensitiveVal(row, pkCol);
+                        root.querySelector('.cs-edit-child-key').value = childKey || '';
+                        root.querySelector('.cs-row-form-mode').textContent = `Edit Row (${pkCol} = ${childKey})`;
+                        root.querySelector('.cs-btn-cancel-row-edit')?.classList.remove('d-none');
+
+                        root.querySelectorAll('.cs-field-input').forEach(el => {
+                            if (el.classList.contains('cs-fk-select')) return;
+                            applyFieldValue(el, getCaseInsensitiveVal(row, el.dataset.colName));
+                        });
+                        if (childCascadeApi) {
+                            await childCascadeApi.hydrateValues((colName) => getCaseInsensitiveVal(row, colName));
+                        }
+                    });
+                });
+
+                root.querySelector('.cs-btn-cancel-row-edit')?.addEventListener('click', () => {
+                    root.querySelector('.cs-row-form')?.reset();
+                    root.querySelector('.cs-edit-child-key').value = '';
+                    root.querySelector('.cs-row-form-mode').textContent = `Add New Row to ${sec.sectionTitle}`;
+                    root.querySelector('.cs-btn-cancel-row-edit')?.classList.add('d-none');
+                    childCascadeApi?.resetAllChildren();
+                });
+
+                root.querySelector('.cs-row-form')?.addEventListener('submit', async (e) => {
+                    e.preventDefault();
+                    const childKey = root.querySelector('.cs-edit-child-key')?.value?.trim() || null;
+                    const values = {};
+                    root.querySelectorAll('.cs-field-input').forEach(el => {
+                        const cName = el.dataset.colName;
+                        if (!cName) return;
+                        values[cName] = el.type === 'checkbox' ? (el.checked ? 'true' : 'false') : el.value;
+                    });
+
+                    const resp = await fetch(`/Wab/FormDesigner/${encodeURIComponent(activeTableId)}/Child/${encodeURIComponent(sec.id)}/SaveRow`, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'RequestVerificationToken': antiForgeryToken
+                        },
+                        body: JSON.stringify({
+                            parentKeyValue: selectedRecordKey,
+                            childKeyValue: childKey,
+                            values
+                        })
+                    });
+                    const data = await resp.json().catch(() => ({}));
+                    if (!resp.ok) {
+                        showToast(data.error || 'Failed to save child row.', 'error');
+                        return;
+                    }
+                    showToast(data.message || 'Saved child row.');
+                    await refreshParentRecordDetail();
+                });
+            };
+
+            initialChildSections.forEach(sData => renderChildSection(sData.section.id));
         })();
     </script>
 }

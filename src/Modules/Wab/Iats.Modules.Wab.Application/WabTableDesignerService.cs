@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Iats.Modules.Wab.Domain;
 using Iats.SharedKernel;
@@ -7,7 +8,8 @@ namespace Iats.Modules.Wab.Application;
 public sealed partial class WabTableDesignerService(
     IWabTableDesignerRepository repository,
     IPhysicalSchemaExecutor physicalSchemaExecutor,
-    IWabSchemaService? schemaService = null) : IWabTableDesignerService
+    IWabSchemaService? schemaService = null,
+    IWabFileStorageService? fileStorage = null) : IWabTableDesignerService
 {
     [GeneratedRegex(@"^([a-z0-9_]+)\.([a-z0-9_]+)\(([^)]+)\)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex FkTargetRegex();
@@ -493,6 +495,30 @@ public sealed partial class WabTableDesignerService(
                 filterCol = null;
             }
 
+            var isJsonType = string.Equals(meta.TypeName, "JSON", StringComparison.OrdinalIgnoreCase) ||
+                             string.Equals(meta.TypeName, "JSONB", StringComparison.OrdinalIgnoreCase);
+            var isJsonAttachment = isJsonType && c.IsJsonAttachment;
+            var jsonAttachmentTypes = isJsonAttachment ? c.JsonAttachmentTypes?.Trim() : null;
+            if (isJsonAttachment && !string.IsNullOrWhiteSpace(jsonAttachmentTypes) && jsonAttachmentTypes.StartsWith('{'))
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(jsonAttachmentTypes);
+                    if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                    {
+                        return Result.Failure<WabTableDetailDto>(Error.Validation(
+                            "wab.column.invalid_json_schema",
+                            $"Column '{c.ColumnName}': JSON attachment schema must be a JSON object."));
+                    }
+                }
+                catch (JsonException jex)
+                {
+                    return Result.Failure<WabTableDetailDto>(Error.Validation(
+                        "wab.column.invalid_json_schema",
+                        $"Column '{c.ColumnName}': invalid JSON attachment schema ({jex.Message})."));
+                }
+            }
+
             newColumns.Add(new WabColumn(
                 table.Id,
                 meta.Id,
@@ -518,7 +544,9 @@ public sealed partial class WabTableDesignerService(
                 isEncrypted: c.IsEncrypted,
                 createdBy: updatedBy,
                 parentColumnName: parentCol,
-                cascadeFilterColumn: filterCol));
+                cascadeFilterColumn: filterCol,
+                isJsonAttachment: isJsonAttachment,
+                jsonAttachmentTypes: jsonAttachmentTypes));
         }
 
         await repository.ReplaceColumnsAsync(table, newColumns, cancellationToken);
@@ -786,6 +814,8 @@ public sealed partial class WabTableDesignerService(
         if (updateResult.IsFailure)
             return Result.Failure<SaveWabTableRecordResultDto>(updateResult.Error);
 
+        await ReassignPendingJsonAttachmentsAsync(activeCols, submitted, updateResult.Value, cancellationToken);
+
         return Result.Success(new SaveWabTableRecordResultDto(
             $"Updated record in '{table.Schema.SchemaName}.{table.TableName}'.",
             updateResult.Value));
@@ -852,6 +882,8 @@ public sealed partial class WabTableDesignerService(
         if (insertResult.IsFailure)
             return Result.Failure<SaveWabTableRecordResultDto>(insertResult.Error);
 
+        await ReassignPendingJsonAttachmentsAsync(activeCols, submitted, insertResult.Value, cancellationToken);
+
         return Result.Success(new SaveWabTableRecordResultDto(
             $"Saved record into '{table.Schema.SchemaName}.{table.TableName}'.",
             insertResult.Value));
@@ -895,7 +927,9 @@ public sealed partial class WabTableDesignerService(
                 c.IsSortable,
                 c.IsEncrypted,
                 c.ParentColumnName,
-                c.CascadeFilterColumn);
+                c.CascadeFilterColumn,
+                c.IsJsonAttachment,
+                c.JsonAttachmentTypes);
         }).ToList();
 
         var validationInput = orderedCols.Select(c =>
@@ -929,6 +963,12 @@ public sealed partial class WabTableDesignerService(
             validationInput,
             duplicateExists);
 
+        var childSections = table.ChildSections
+            .OrderBy(cs => cs.SortOrder)
+            .ThenBy(cs => cs.SectionTitle)
+            .Select(cs => MapChildSectionDto(cs, dataTypesById))
+            .ToList();
+
         return new WabTableDetailDto(
             table.Id,
             table.SchemaId,
@@ -948,7 +988,95 @@ public sealed partial class WabTableDesignerService(
             table.UpdatedAt ?? table.CreatedAt,
             colDtos,
             validation,
-            table.IsLookup);
+            table.IsLookup,
+            childSections);
+    }
+
+    private static WabChildSectionDto MapChildSectionDto(
+        WabChildSection cs,
+        IReadOnlyDictionary<Guid, WabDataType> dataTypesById)
+    {
+        var childTable = cs.ChildTable;
+        var childCols = childTable?.Columns
+            .Where(c => c.IsActive)
+            .OrderBy(c => c.OrdinalPosition)
+            .ThenBy(c => c.ColumnName)
+            .Select(c =>
+            {
+                dataTypesById.TryGetValue(c.DataTypeId, out var dt);
+                return new WabColumnDto(
+                    c.Id,
+                    c.DataTypeId,
+                    dt?.TypeName ?? c.DataType?.TypeName ?? "VARCHAR",
+                    c.OrdinalPosition,
+                    c.ColumnName,
+                    c.DisplayName,
+                    c.Description,
+                    c.Length,
+                    c.Precision,
+                    c.Scale,
+                    c.IsPrimaryKey,
+                    c.IsForeignKey,
+                    c.FkReference,
+                    c.IsNullable,
+                    c.IsUnique,
+                    c.DefaultValue,
+                    c.IdentityMode,
+                    c.InGrid,
+                    c.InForm,
+                    c.IsActive,
+                    c.IsFilterable,
+                    c.IsSortable,
+                    c.IsEncrypted,
+                    c.ParentColumnName,
+                    c.CascadeFilterColumn,
+                    c.IsJsonAttachment,
+                    c.JsonAttachmentTypes);
+            })
+            .ToList() ?? [];
+
+        var childPk = childCols.FirstOrDefault(c => c.IsPrimaryKey)?.ColumnName;
+        var childFormFields = childCols
+            .Where(c => !string.Equals(c.IdentityMode, WabIdentityModes.Always, StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(c.ColumnName, cs.ChildFkColumnName, StringComparison.OrdinalIgnoreCase) &&
+                        (string.IsNullOrWhiteSpace(cs.FilterColumnName) ||
+                         !string.Equals(c.ColumnName, cs.FilterColumnName, StringComparison.OrdinalIgnoreCase)) &&
+                        c.InForm)
+            .ToList();
+
+        if (childFormFields.Count == 0)
+        {
+            childFormFields = childCols
+                .Where(c => !string.Equals(c.IdentityMode, WabIdentityModes.Always, StringComparison.OrdinalIgnoreCase) &&
+                            !string.Equals(c.ColumnName, cs.ChildFkColumnName, StringComparison.OrdinalIgnoreCase) &&
+                            (string.IsNullOrWhiteSpace(cs.FilterColumnName) ||
+                             !string.Equals(c.ColumnName, cs.FilterColumnName, StringComparison.OrdinalIgnoreCase)))
+                .ToList();
+        }
+
+        return new WabChildSectionDto(
+            cs.Id,
+            cs.ParentTableId,
+            cs.ChildTableId,
+            childTable?.Schema?.SchemaName ?? "public",
+            childTable?.TableName ?? string.Empty,
+            childTable?.DisplayName ?? string.Empty,
+            childTable?.Status ?? "Draft",
+            cs.ChildFkColumnName,
+            cs.SectionTitle,
+            cs.SupportsUpload,
+            cs.AllowMultipleFiles,
+            cs.AllowedExtensions,
+            cs.MaxFileSizeMb,
+            cs.AllowAdd,
+            cs.AllowEdit,
+            cs.AllowDelete,
+            cs.SortOrder,
+            cs.IsActive,
+            childPk,
+            childFormFields,
+            cs.FilterColumnName,
+            cs.FilterValue);
     }
 
     private async Task<WabSchema?> ResolveSchemaAsync(
@@ -1106,4 +1234,1069 @@ public sealed partial class WabTableDesignerService(
 
         return null;
     }
+
+    public async Task<IReadOnlyList<WabChildSectionCandidateDto>> GetChildSectionCandidatesAsync(
+        Guid parentTableId,
+        CancellationToken cancellationToken = default)
+    {
+        var parentTable = await repository.GetTableDetailAsync(parentTableId, cancellationToken);
+        if (parentTable is null)
+            return [];
+
+        var allTables = await repository.GetTablesAsync(schemaId: null, cancellationToken);
+        var candidates = new List<WabChildSectionCandidateDto>();
+
+        foreach (var candidate in allTables.Where(t => t.Id != parentTableId && t.IsActive))
+        {
+            foreach (var col in candidate.Columns.Where(c => c.IsActive && c.IsForeignKey && !string.IsNullOrWhiteSpace(c.FkReference)))
+            {
+                if (!TryParseFkTarget(col.FkReference, out var targetSchema, out var targetTable, out var targetKeyCol))
+                    continue;
+
+                if (string.Equals(targetSchema, parentTable.Schema.SchemaName, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(targetTable, parentTable.TableName, StringComparison.OrdinalIgnoreCase))
+                {
+                    var filterCols = candidate.Columns
+                        .Where(c => c.IsActive &&
+                                    !c.IsPrimaryKey &&
+                                    !string.Equals(c.IdentityMode, WabIdentityModes.Always, StringComparison.OrdinalIgnoreCase) &&
+                                    !string.Equals(c.ColumnName, col.ColumnName, StringComparison.OrdinalIgnoreCase))
+                        .OrderBy(c => c.OrdinalPosition)
+                        .Select(c => new WabChildFilterColumnDto(
+                            c.ColumnName,
+                            c.DisplayName,
+                            c.DataType?.TypeName ?? "VARCHAR",
+                            c.IsForeignKey,
+                            c.FkReference))
+                        .ToList();
+
+                    candidates.Add(new WabChildSectionCandidateDto(
+                        candidate.Id,
+                        candidate.Schema.SchemaName,
+                        candidate.TableName,
+                        candidate.DisplayName,
+                        candidate.Status,
+                        col.ColumnName,
+                        targetKeyCol,
+                        filterCols));
+                }
+            }
+        }
+
+        return candidates
+            .OrderBy(c => c.SchemaName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(c => c.TableName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(c => c.FkColumnName, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    public async Task<Result<WabChildSectionDto>> SaveChildSectionAsync(
+        Guid parentTableId,
+        SaveWabChildSectionRequest request,
+        string? updatedBy = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (parentTableId == Guid.Empty || request.ChildTableId == Guid.Empty)
+            return Result.Failure<WabChildSectionDto>(Error.Validation("wab.child_section.invalid_table", "Parent and child tables are required."));
+
+        if (parentTableId == request.ChildTableId)
+            return Result.Failure<WabChildSectionDto>(Error.Validation("wab.child_section.self_reference", "A table cannot reference itself as a 1-to-many child section."));
+
+        if (string.IsNullOrWhiteSpace(request.SectionTitle))
+            return Result.Failure<WabChildSectionDto>(Error.Validation("wab.child_section.title_required", "Section title is required."));
+
+        if (string.IsNullOrWhiteSpace(request.ChildFkColumnName))
+            return Result.Failure<WabChildSectionDto>(Error.Validation("wab.child_section.fk_required", "Child foreign key column is required."));
+
+        var parentTable = await repository.GetTableDetailAsync(parentTableId, cancellationToken);
+        if (parentTable is null)
+            return Result.Failure<WabChildSectionDto>(Error.NotFound("wab.table.not_found", "Parent table definition was not found."));
+
+        var childTable = await repository.GetTableDetailAsync(request.ChildTableId, cancellationToken);
+        if (childTable is null)
+            return Result.Failure<WabChildSectionDto>(Error.NotFound("wab.child_section.child_not_found", "Selected child table definition was not found."));
+
+        var fkCol = childTable.Columns.FirstOrDefault(c =>
+            c.IsActive &&
+            c.IsForeignKey &&
+            string.Equals(c.ColumnName, request.ChildFkColumnName.Trim(), StringComparison.OrdinalIgnoreCase));
+
+        if (fkCol is null ||
+            !TryParseFkTarget(fkCol.FkReference, out var targetSchema, out var targetTable, out _) ||
+            !string.Equals(targetSchema, parentTable.Schema.SchemaName, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(targetTable, parentTable.TableName, StringComparison.OrdinalIgnoreCase))
+        {
+            return Result.Failure<WabChildSectionDto>(Error.Validation(
+                "wab.child_section.fk_mismatch",
+                $"Column '{request.ChildFkColumnName}' on '{childTable.Schema.SchemaName}.{childTable.TableName}' must be a foreign key referencing '{parentTable.Schema.SchemaName}.{parentTable.TableName}'."));
+        }
+
+        var filterColName = string.IsNullOrWhiteSpace(request.FilterColumnName) ? null : request.FilterColumnName.Trim();
+        var filterVal = string.IsNullOrWhiteSpace(request.FilterValue) ? null : request.FilterValue.Trim();
+        if ((filterColName is null) != (filterVal is null))
+        {
+            return Result.Failure<WabChildSectionDto>(Error.Validation(
+                "wab.child_section.invalid_filter",
+                "Both Filter Column and Filter Value must be specified together (or leave both blank)."));
+        }
+
+        if (filterColName is not null)
+        {
+            if (string.Equals(filterColName, fkCol.ColumnName, StringComparison.OrdinalIgnoreCase))
+            {
+                return Result.Failure<WabChildSectionDto>(Error.Validation(
+                    "wab.child_section.invalid_filter",
+                    "Filter Column cannot be the same as the parent foreign key column."));
+            }
+
+            var filterColMeta = childTable.Columns.FirstOrDefault(c =>
+                c.IsActive && string.Equals(c.ColumnName, filterColName, StringComparison.OrdinalIgnoreCase));
+            if (filterColMeta is null)
+            {
+                return Result.Failure<WabChildSectionDto>(Error.Validation(
+                    "wab.child_section.filter_col_not_found",
+                    $"Filter Column '{filterColName}' was not found on '{childTable.Schema.SchemaName}.{childTable.TableName}'."));
+            }
+
+            filterColName = filterColMeta.ColumnName;
+        }
+
+        var existingSections = await repository.GetChildSectionsAsync(parentTableId, cancellationToken);
+        var normalizedTitle = request.SectionTitle.Trim();
+        if (existingSections.Any(s =>
+                (!request.Id.HasValue || s.Id != request.Id.Value) &&
+                string.Equals(s.SectionTitle, normalizedTitle, StringComparison.OrdinalIgnoreCase)))
+        {
+            return Result.Failure<WabChildSectionDto>(Error.Conflict(
+                "wab.child_section.duplicate_title",
+                $"A 1-to-many section titled '{normalizedTitle}' already exists on this table."));
+        }
+
+        var duplicateTarget = existingSections.Any(s =>
+            (!request.Id.HasValue || s.Id != request.Id.Value) &&
+            s.ChildTableId == request.ChildTableId &&
+            string.Equals(s.ChildFkColumnName, fkCol.ColumnName, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(s.FilterColumnName ?? string.Empty, filterColName ?? string.Empty, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(s.FilterValue ?? string.Empty, filterVal ?? string.Empty, StringComparison.OrdinalIgnoreCase));
+
+        if (duplicateTarget)
+        {
+            var hint = filterColName is null
+                ? $"A 1-to-many section for '{childTable.TableName}' via '{fkCol.ColumnName}' already exists without a filter. To add multiple sections sharing '{childTable.TableName}' (e.g. Manual, Screenshot, Invoice), set a Filter Column and Filter Value."
+                : $"A 1-to-many section for '{childTable.TableName}' with {filterColName} = '{filterVal}' already exists.";
+
+            return Result.Failure<WabChildSectionDto>(Error.Conflict(
+                "wab.child_section.duplicate",
+                hint));
+        }
+
+        var safeMaxSize = Math.Clamp(request.MaxFileSizeMb, 1, 100);
+        var safeSort = request.SortOrder > 0 ? request.SortOrder : existingSections.Count + 1;
+
+        WabChildSection section;
+        if (request.Id.HasValue && request.Id.Value != Guid.Empty)
+        {
+            var existing = await repository.GetChildSectionAsync(request.Id.Value, cancellationToken);
+            if (existing is null || existing.ParentTableId != parentTableId)
+                return Result.Failure<WabChildSectionDto>(Error.NotFound("wab.child_section.not_found", "Child section was not found."));
+
+            existing.Update(
+                fkCol.ColumnName,
+                request.SectionTitle,
+                request.SupportsUpload,
+                request.AllowMultipleFiles,
+                request.AllowedExtensions,
+                safeMaxSize,
+                request.AllowAdd,
+                request.AllowEdit,
+                request.AllowDelete,
+                safeSort,
+                request.IsActive,
+                updatedBy,
+                filterColName,
+                filterVal);
+            section = existing;
+        }
+        else
+        {
+            section = new WabChildSection(
+                parentTableId,
+                request.ChildTableId,
+                fkCol.ColumnName,
+                request.SectionTitle,
+                request.SupportsUpload,
+                request.AllowMultipleFiles,
+                request.AllowedExtensions,
+                safeMaxSize,
+                request.AllowAdd,
+                request.AllowEdit,
+                request.AllowDelete,
+                safeSort,
+                request.IsActive,
+                updatedBy,
+                filterColName,
+                filterVal);
+            await repository.AddChildSectionAsync(section, cancellationToken);
+        }
+
+        await repository.SaveChangesAsync(cancellationToken);
+
+        var dataTypes = await repository.GetDataTypesAsync(cancellationToken);
+        var byId = dataTypes.ToDictionary(dt => dt.Id);
+        typeof(WabChildSection).GetProperty(nameof(WabChildSection.ChildTable))!.SetValue(section, childTable);
+        return Result.Success(MapChildSectionDto(section, byId));
+    }
+
+    public async Task<Result> DeleteChildSectionAsync(
+        Guid parentTableId,
+        Guid sectionId,
+        CancellationToken cancellationToken = default)
+    {
+        var section = await repository.GetChildSectionAsync(sectionId, cancellationToken);
+        if (section is null || section.ParentTableId != parentTableId)
+            return Result.Failure(Error.NotFound("wab.child_section.not_found", "Child section was not found."));
+
+        await repository.RemoveChildSectionAsync(section, cancellationToken);
+        await repository.SaveChangesAsync(cancellationToken);
+        return Result.Success();
+    }
+
+    public async Task<Result<WabParentRecordDetailDto>> GetParentRecordDetailAsync(
+        Guid parentTableId,
+        string keyValue,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(keyValue))
+            return Result.Failure<WabParentRecordDetailDto>(Error.Validation("wab.record.key_required", "Primary key value is required."));
+
+        var parentTable = await repository.GetTableDetailAsync(parentTableId, cancellationToken);
+        if (parentTable is null)
+            return Result.Failure<WabParentRecordDetailDto>(Error.NotFound("wab.table.not_found", "Table definition was not found."));
+
+        if (!string.Equals(parentTable.Status, "Created", StringComparison.OrdinalIgnoreCase))
+            return Result.Failure<WabParentRecordDetailDto>(Error.Validation("wab.table.not_created", "Table has not been created in PostgreSQL yet."));
+
+        var dataTypes = await repository.GetDataTypesAsync(cancellationToken);
+        var byId = dataTypes.ToDictionary(dt => dt.Id);
+        var parentDetail = MapToDetailDto(parentTable, byId, duplicateExists: false);
+
+        var parentActiveCols = parentDetail.Columns.Where(c => c.IsActive).ToList();
+        var parentPkCols = parentActiveCols.Where(c => c.IsPrimaryKey).ToList();
+        if (parentPkCols.Count != 1)
+            return Result.Failure<WabParentRecordDetailDto>(Error.Validation("wab.record.single_pk_required", "Loading record details requires a single primary key column."));
+
+        var parentPk = parentPkCols[0];
+        var parentAllColNames = parentActiveCols.Select(c => c.ColumnName).ToList();
+        var parentQuery = await physicalSchemaExecutor.GetFilteredTableRecordsAsync(
+            parentTable.Schema.Connection,
+            parentTable.Schema.SchemaName,
+            parentTable.TableName,
+            parentAllColNames,
+            parentPk,
+            keyValue.Trim(),
+            parentPk.ColumnName,
+            limit: 1,
+            cancellationToken);
+
+        if (parentQuery.IsFailure)
+            return Result.Failure<WabParentRecordDetailDto>(parentQuery.Error);
+
+        if (parentQuery.Value.Rows.Count == 0)
+            return Result.Failure<WabParentRecordDetailDto>(Error.NotFound("wab.record.not_found", $"Record '{keyValue}' was not found."));
+
+        var parentRow = parentQuery.Value.Rows[0];
+        var sectionDtos = new List<WabChildSectionDataDto>();
+
+        var activeSections = (parentDetail.ChildSections ?? [])
+            .Where(s => s.IsActive && string.Equals(s.ChildTableStatus, "Created", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(s => s.SortOrder)
+            .ToList();
+
+        foreach (var sec in activeSections)
+        {
+            var childTable = await repository.GetTableDetailAsync(sec.ChildTableId, cancellationToken);
+            if (childTable is null)
+                continue;
+
+            var childDetail = MapToDetailDto(childTable, byId, duplicateExists: false);
+            var childActiveCols = childDetail.Columns.Where(c => c.IsActive).ToList();
+            var childFkCol = childActiveCols.FirstOrDefault(c => string.Equals(c.ColumnName, sec.ChildFkColumnName, StringComparison.OrdinalIgnoreCase));
+            var childPkCol = childActiveCols.FirstOrDefault(c => c.IsPrimaryKey);
+            if (childFkCol is null || childPkCol is null)
+                continue;
+
+            var filters = new List<(WabColumnDto Column, string Value)>
+            {
+                (childFkCol, keyValue.Trim())
+            };
+            if (!string.IsNullOrWhiteSpace(sec.FilterColumnName) && !string.IsNullOrWhiteSpace(sec.FilterValue))
+            {
+                var filterColDto = childActiveCols.FirstOrDefault(c =>
+                    string.Equals(c.ColumnName, sec.FilterColumnName, StringComparison.OrdinalIgnoreCase));
+                if (filterColDto is not null)
+                    filters.Add((filterColDto, sec.FilterValue.Trim()));
+            }
+
+            var childColNames = childActiveCols.Select(c => c.ColumnName).ToList();
+            var childRecordsRes = await physicalSchemaExecutor.GetMultiFilteredTableRecordsAsync(
+                childTable.Schema.Connection,
+                childTable.Schema.SchemaName,
+                childTable.TableName,
+                childColNames,
+                filters,
+                childPkCol.ColumnName,
+                limit: 100,
+                cancellationToken);
+
+            var childRecords = childRecordsRes.IsSuccess
+                ? childRecordsRes.Value
+                : new WabTableRecordsDto(childColNames, []);
+
+            var fkLookups = new Dictionary<string, IReadOnlyList<WabReferenceSampleRowDto>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var col in sec.ChildFormFields.Where(c =>
+                         c.IsForeignKey &&
+                         !string.IsNullOrWhiteSpace(c.FkReference) &&
+                         string.IsNullOrWhiteSpace(c.ParentColumnName)))
+            {
+                if (!TryParseFkTarget(col.FkReference, out var refSchema, out var refTable, out var refKeyCol))
+                    continue;
+
+                fkLookups[col.ColumnName] = await GetReferenceSampleRowsAsync(
+                    refSchema,
+                    refTable,
+                    refKeyCol,
+                    childTable.Id,
+                    cancellationToken);
+            }
+
+            var childKeys = childRecords.Rows
+                .Select(r => r.TryGetValue(childPkCol.ColumnName, out var kv) ? kv : null)
+                .Where(k => !string.IsNullOrWhiteSpace(k))
+                .Select(k => k!)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            var rawAttachments = await repository.GetRecordAttachmentsAsync(childTable.Id, childKeys, cancellationToken);
+            var attachmentsByKey = rawAttachments
+                .GroupBy(a => a.RecordKey, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(
+                    g => g.Key,
+                    g => (IReadOnlyList<WabRecordAttachmentDto>)g.Select(MapAttachmentDto).ToList(),
+                    StringComparer.OrdinalIgnoreCase);
+
+            sectionDtos.Add(new WabChildSectionDataDto(sec, childRecords, fkLookups, attachmentsByKey));
+        }
+
+        return Result.Success(new WabParentRecordDetailDto(keyValue.Trim(), parentRow, sectionDtos));
+    }
+
+    public async Task<Result<SaveWabTableRecordResultDto>> SaveChildRowAsync(
+        Guid parentTableId,
+        Guid sectionId,
+        string parentKeyValue,
+        string? childKeyValue,
+        SaveWabTableRecordRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(parentKeyValue))
+            return Result.Failure<SaveWabTableRecordResultDto>(Error.Validation("wab.record.key_required", "Parent record key is required."));
+
+        var section = await repository.GetChildSectionAsync(sectionId, cancellationToken);
+        if (section is null || section.ParentTableId != parentTableId || !section.IsActive)
+            return Result.Failure<SaveWabTableRecordResultDto>(Error.NotFound("wab.child_section.not_found", "Child section was not found."));
+
+        var isUpdate = !string.IsNullOrWhiteSpace(childKeyValue);
+        if (!isUpdate && !section.AllowAdd)
+            return Result.Failure<SaveWabTableRecordResultDto>(Error.Validation("wab.child_section.add_disabled", "Adding rows is disabled for this section."));
+
+        if (isUpdate && !section.AllowEdit)
+            return Result.Failure<SaveWabTableRecordResultDto>(Error.Validation("wab.child_section.edit_disabled", "Editing rows is disabled for this section."));
+
+        if (isUpdate)
+        {
+            var ownershipCheck = await VerifyChildRowBelongsToParentAsync(section, parentKeyValue.Trim(), childKeyValue!.Trim(), cancellationToken);
+            if (ownershipCheck.IsFailure)
+                return Result.Failure<SaveWabTableRecordResultDto>(ownershipCheck.Error);
+        }
+
+        var mergedValues = new Dictionary<string, string?>(request.Values ?? new Dictionary<string, string?>(), StringComparer.OrdinalIgnoreCase)
+        {
+            [section.ChildFkColumnName] = parentKeyValue.Trim()
+        };
+
+        if (!string.IsNullOrWhiteSpace(section.FilterColumnName) && !string.IsNullOrWhiteSpace(section.FilterValue))
+        {
+            mergedValues[section.FilterColumnName] = section.FilterValue.Trim();
+        }
+
+        if (isUpdate)
+        {
+            return await UpdateTableRecordAsync(
+                section.ChildTableId,
+                new UpdateWabTableRecordRequest(childKeyValue!.Trim(), mergedValues),
+                cancellationToken);
+        }
+
+        return await SaveTableRecordAsync(
+            section.ChildTableId,
+            new SaveWabTableRecordRequest(mergedValues),
+            cancellationToken);
+    }
+
+    public async Task<Result> DeleteChildRowAsync(
+        Guid parentTableId,
+        Guid sectionId,
+        string parentKeyValue,
+        string childKeyValue,
+        CancellationToken cancellationToken = default)
+    {
+        var section = await repository.GetChildSectionAsync(sectionId, cancellationToken);
+        if (section is null || section.ParentTableId != parentTableId || !section.IsActive)
+            return Result.Failure(Error.NotFound("wab.child_section.not_found", "Child section was not found."));
+
+        if (!section.AllowDelete)
+            return Result.Failure(Error.Validation("wab.child_section.delete_disabled", "Deleting rows is disabled for this section."));
+
+        var ownershipCheck = await VerifyChildRowBelongsToParentAsync(section, parentKeyValue.Trim(), childKeyValue.Trim(), cancellationToken);
+        if (ownershipCheck.IsFailure)
+            return ownershipCheck;
+
+        var childTable = await repository.GetTableDetailAsync(section.ChildTableId, cancellationToken);
+        if (childTable is null)
+            return Result.Failure(Error.NotFound("wab.table.not_found", "Child table definition was not found."));
+
+        var dataTypes = await repository.GetDataTypesAsync(cancellationToken);
+        var byId = dataTypes.ToDictionary(dt => dt.Id);
+        var childDetail = MapToDetailDto(childTable, byId, duplicateExists: false);
+        var childPk = childDetail.Columns.FirstOrDefault(c => c.IsActive && c.IsPrimaryKey);
+        if (childPk is null)
+            return Result.Failure(Error.Validation("wab.record.single_pk_required", "Child table requires a primary key column."));
+
+        var attachments = await repository.GetRecordAttachmentsAsync(section.ChildTableId, [childKeyValue.Trim()], cancellationToken);
+        foreach (var att in attachments)
+        {
+            if (fileStorage is not null)
+                await fileStorage.DeleteIfExistsAsync(att.RelativePath, cancellationToken);
+
+            var tracked = await repository.GetRecordAttachmentByIdAsync(att.Id, cancellationToken);
+            if (tracked is not null)
+                await repository.RemoveRecordAttachmentAsync(tracked, cancellationToken);
+        }
+
+        var delResult = await physicalSchemaExecutor.DeleteTableRecordAsync(
+            childTable.Schema.Connection,
+            childTable.Schema.SchemaName,
+            childTable.TableName,
+            childPk,
+            childKeyValue.Trim(),
+            cancellationToken);
+
+        if (delResult.IsFailure)
+            return delResult;
+
+        await repository.SaveChangesAsync(cancellationToken);
+        return Result.Success();
+    }
+
+    public async Task<Result<IReadOnlyList<WabRecordAttachmentDto>>> UploadChildAttachmentsAsync(
+        Guid parentTableId,
+        Guid sectionId,
+        string parentKeyValue,
+        string? childKeyValue,
+        IReadOnlyList<WabUploadFileInput> files,
+        string? uploadedBy = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (fileStorage is null)
+            return Result.Failure<IReadOnlyList<WabRecordAttachmentDto>>(Error.Validation("wab.upload.unavailable", "File storage service is not configured."));
+
+        if (files.Count == 0)
+            return Result.Failure<IReadOnlyList<WabRecordAttachmentDto>>(Error.Validation("wab.upload.no_files", "Select at least one file to upload."));
+
+        var section = await repository.GetChildSectionAsync(sectionId, cancellationToken);
+        if (section is null || section.ParentTableId != parentTableId || !section.IsActive)
+            return Result.Failure<IReadOnlyList<WabRecordAttachmentDto>>(Error.NotFound("wab.child_section.not_found", "Child section was not found."));
+
+        if (!section.SupportsUpload)
+            return Result.Failure<IReadOnlyList<WabRecordAttachmentDto>>(Error.Validation("wab.upload.not_supported", $"Section '{section.SectionTitle}' does not have file upload enabled."));
+
+        if (!section.AllowMultipleFiles && files.Count > 1)
+            return Result.Failure<IReadOnlyList<WabRecordAttachmentDto>>(Error.Validation("wab.upload.single_file_only", $"Section '{section.SectionTitle}' only allows a single file upload at a time."));
+
+        var childTable = await repository.GetTableDetailAsync(section.ChildTableId, cancellationToken);
+        if (childTable is null)
+            return Result.Failure<IReadOnlyList<WabRecordAttachmentDto>>(Error.NotFound("wab.table.not_found", "Child table definition was not found."));
+
+        if (!string.Equals(childTable.Status, "Created", StringComparison.OrdinalIgnoreCase))
+            return Result.Failure<IReadOnlyList<WabRecordAttachmentDto>>(Error.Validation("wab.table.not_created", "Child table must be created in PostgreSQL before uploading files."));
+
+        var dataTypes = await repository.GetDataTypesAsync(cancellationToken);
+        var byId = dataTypes.ToDictionary(dt => dt.Id);
+        var childDetail = MapToDetailDto(childTable, byId, duplicateExists: false);
+        var childPk = childDetail.Columns.FirstOrDefault(c => c.IsActive && c.IsPrimaryKey);
+        if (childPk is null)
+            return Result.Failure<IReadOnlyList<WabRecordAttachmentDto>>(Error.Validation("wab.record.single_pk_required", "Child table requires a primary key column."));
+
+        var uploadedDtos = new List<WabRecordAttachmentDto>(files.Count);
+
+        if (!string.IsNullOrWhiteSpace(childKeyValue))
+        {
+            var trimmedChildKey = childKeyValue.Trim();
+            var ownership = await VerifyChildRowBelongsToParentAsync(section, parentKeyValue.Trim(), trimmedChildKey, cancellationToken);
+            if (ownership.IsFailure)
+                return Result.Failure<IReadOnlyList<WabRecordAttachmentDto>>(ownership.Error);
+
+            if (!section.AllowMultipleFiles)
+            {
+                var existingAtts = await repository.GetRecordAttachmentsAsync(section.ChildTableId, [trimmedChildKey], cancellationToken);
+                if (existingAtts.Count + files.Count > 1)
+                    return Result.Failure<IReadOnlyList<WabRecordAttachmentDto>>(Error.Validation("wab.upload.single_file_only", "Only one file is allowed per row in this section."));
+            }
+
+            foreach (var file in files)
+            {
+                var stored = await fileStorage.SaveAsync(
+                    section.ChildTableId,
+                    trimmedChildKey,
+                    file.FileName,
+                    file.ContentType,
+                    file.Content,
+                    file.Length,
+                    section.AllowedExtensions,
+                    section.MaxFileSizeMb,
+                    cancellationToken);
+
+                if (stored.IsFailure)
+                    return Result.Failure<IReadOnlyList<WabRecordAttachmentDto>>(stored.Error);
+
+                var qualifiedChildTable = $"{childTable.Schema.SchemaName}.{childTable.TableName}";
+                var docType = !string.IsNullOrWhiteSpace(section.FilterValue)
+                    ? section.FilterValue.Trim()
+                    : section.SectionTitle;
+
+                var entity = new WabRecordAttachment(
+                    section.ChildTableId,
+                    trimmedChildKey,
+                    section.Id,
+                    Path.GetFileName(file.FileName),
+                    stored.Value.StoredFileName,
+                    stored.Value.RelativePath,
+                    stored.Value.ContentType,
+                    stored.Value.SizeBytes,
+                    uploadedBy,
+                    qualifiedChildTable,
+                    docType);
+
+                await repository.AddRecordAttachmentAsync(entity, cancellationToken);
+                uploadedDtos.Add(MapAttachmentDto(entity));
+            }
+        }
+        else
+        {
+            if (!section.AllowAdd)
+                return Result.Failure<IReadOnlyList<WabRecordAttachmentDto>>(Error.Validation("wab.child_section.add_disabled", "Adding rows is disabled for this section."));
+
+            foreach (var file in files)
+            {
+                var autoValues = BuildAutoChildRowValues(
+                    childDetail,
+                    section.ChildFkColumnName,
+                    parentKeyValue.Trim(),
+                    section.FilterColumnName,
+                    section.FilterValue,
+                    file.FileName);
+                var insertRes = await SaveTableRecordAsync(section.ChildTableId, new SaveWabTableRecordRequest(autoValues), cancellationToken);
+                if (insertRes.IsFailure)
+                    return Result.Failure<IReadOnlyList<WabRecordAttachmentDto>>(insertRes.Error);
+
+                if (!insertRes.Value.SavedRow.TryGetValue(childPk.ColumnName, out var newKey) || string.IsNullOrWhiteSpace(newKey))
+                    return Result.Failure<IReadOnlyList<WabRecordAttachmentDto>>(Error.Validation("wab.record.key_missing", "Inserted child row did not return a primary key."));
+
+                var stored = await fileStorage.SaveAsync(
+                    section.ChildTableId,
+                    newKey,
+                    file.FileName,
+                    file.ContentType,
+                    file.Content,
+                    file.Length,
+                    section.AllowedExtensions,
+                    section.MaxFileSizeMb,
+                    cancellationToken);
+
+                if (stored.IsFailure)
+                {
+                    await physicalSchemaExecutor.DeleteTableRecordAsync(
+                        childTable.Schema.Connection,
+                        childTable.Schema.SchemaName,
+                        childTable.TableName,
+                        childPk,
+                        newKey,
+                        cancellationToken);
+                    return Result.Failure<IReadOnlyList<WabRecordAttachmentDto>>(stored.Error);
+                }
+
+                var qualifiedChildTable = $"{childTable.Schema.SchemaName}.{childTable.TableName}";
+                var docType = !string.IsNullOrWhiteSpace(section.FilterValue)
+                    ? section.FilterValue.Trim()
+                    : section.SectionTitle;
+
+                var entity = new WabRecordAttachment(
+                    section.ChildTableId,
+                    newKey,
+                    section.Id,
+                    Path.GetFileName(file.FileName),
+                    stored.Value.StoredFileName,
+                    stored.Value.RelativePath,
+                    stored.Value.ContentType,
+                    stored.Value.SizeBytes,
+                    uploadedBy,
+                    qualifiedChildTable,
+                    docType);
+
+                await repository.AddRecordAttachmentAsync(entity, cancellationToken);
+                uploadedDtos.Add(MapAttachmentDto(entity));
+            }
+        }
+
+        await repository.SaveChangesAsync(cancellationToken);
+        return Result.Success<IReadOnlyList<WabRecordAttachmentDto>>(uploadedDtos);
+    }
+
+    public async Task<Result<IReadOnlyList<WabJsonAttachmentItemDto>>> UploadJsonColumnAttachmentsAsync(
+        Guid tableId,
+        string columnName,
+        string attachmentType,
+        string? name,
+        string? description,
+        string? recordKey,
+        IReadOnlyList<WabUploadFileInput> files,
+        string? uploadedBy = null,
+        CancellationToken cancellationToken = default,
+        string? fieldName = null)
+    {
+        if (fileStorage is null)
+            return Result.Failure<IReadOnlyList<WabJsonAttachmentItemDto>>(Error.Validation("wab.upload.unavailable", "File storage service is not configured."));
+
+        if (files.Count == 0)
+            return Result.Failure<IReadOnlyList<WabJsonAttachmentItemDto>>(Error.Validation("wab.upload.no_files", "Select at least one file to upload."));
+
+        var normalizedType = NormalizeJsonGroupKey(attachmentType);
+        if (string.IsNullOrWhiteSpace(normalizedType))
+            return Result.Failure<IReadOnlyList<WabJsonAttachmentItemDto>>(Error.Validation("wab.upload.type_required", "Attachment type is required (e.g. invoice, screenshot)."));
+
+        var table = await repository.GetTableDetailAsync(tableId, cancellationToken);
+        if (table is null)
+            return Result.Failure<IReadOnlyList<WabJsonAttachmentItemDto>>(Error.NotFound("wab.table.not_found", "Table definition was not found."));
+
+        var dataTypes = await repository.GetDataTypesAsync(cancellationToken);
+        var byId = dataTypes.ToDictionary(dt => dt.Id);
+        var detail = MapToDetailDto(table, byId, duplicateExists: false);
+        var targetCol = detail.Columns.FirstOrDefault(c =>
+            c.IsActive &&
+            string.Equals(c.ColumnName, columnName?.Trim(), StringComparison.OrdinalIgnoreCase));
+
+        if (targetCol is null)
+            return Result.Failure<IReadOnlyList<WabJsonAttachmentItemDto>>(Error.NotFound("wab.column.not_found", $"Column '{columnName}' was not found."));
+
+        var upperType = targetCol.DataTypeName.Trim().ToUpperInvariant();
+        if (upperType is not ("JSON" or "JSONB"))
+            return Result.Failure<IReadOnlyList<WabJsonAttachmentItemDto>>(Error.Validation("wab.upload.invalid_column_type", $"Column '{targetCol.ColumnName}' must be JSON or JSONB."));
+
+        var (allowedExts, maxSizeMb, allowMultiple, maxFiles) = ResolveJsonFieldUploadRules(targetCol.JsonAttachmentTypes, normalizedType, fieldName);
+        if (!allowMultiple && files.Count > 1)
+            return Result.Failure<IReadOnlyList<WabJsonAttachmentItemDto>>(Error.Validation("wab.upload.single_file_only", "This attachment field only allows a single file."));
+
+        if (maxFiles is > 0 && files.Count > maxFiles.Value)
+            return Result.Failure<IReadOnlyList<WabJsonAttachmentItemDto>>(Error.Validation("wab.upload.too_many_files", $"At most {maxFiles.Value} file(s) can be uploaded at once."));
+
+        var effectiveKey = string.IsNullOrWhiteSpace(recordKey) ? "pending" : recordKey.Trim();
+        var qualifiedTable = $"{table.Schema.SchemaName}.{table.TableName}";
+        var items = new List<WabJsonAttachmentItemDto>(files.Count);
+        var trimmedName = string.IsNullOrWhiteSpace(name) ? null : name.Trim();
+        var trimmedDesc = string.IsNullOrWhiteSpace(description) ? string.Empty : description.Trim();
+
+        foreach (var file in files)
+        {
+            var stored = await fileStorage.SaveAsync(
+                table.Id,
+                effectiveKey,
+                file.FileName,
+                file.ContentType,
+                file.Content,
+                file.Length,
+                allowedExts,
+                maxSizeMb,
+                cancellationToken);
+
+            if (stored.IsFailure)
+                return Result.Failure<IReadOnlyList<WabJsonAttachmentItemDto>>(stored.Error);
+
+            var safeOriginalName = Path.GetFileName(file.FileName);
+            var itemName = trimmedName ?? (Path.GetFileNameWithoutExtension(safeOriginalName) is { Length: > 0 } baseName ? baseName : safeOriginalName);
+
+            var entity = new WabRecordAttachment(
+                table.Id,
+                effectiveKey,
+                childSectionId: null,
+                safeOriginalName,
+                stored.Value.StoredFileName,
+                stored.Value.RelativePath,
+                stored.Value.ContentType,
+                stored.Value.SizeBytes,
+                uploadedBy,
+                qualifiedTable,
+                normalizedType);
+
+            await repository.AddRecordAttachmentAsync(entity, cancellationToken);
+
+            items.Add(new WabJsonAttachmentItemDto(
+                entity.Id,
+                normalizedType,
+                safeOriginalName,
+                stored.Value.ContentType,
+                stored.Value.SizeBytes,
+                itemName,
+                trimmedDesc,
+                $"/Wab/FormDesigner/Attachments/{entity.Id}",
+                entity.CreatedAt));
+        }
+
+        await repository.SaveChangesAsync(cancellationToken);
+        return Result.Success<IReadOnlyList<WabJsonAttachmentItemDto>>(items);
+    }
+
+    public async Task<Result<(WabRecordAttachmentDto Metadata, Stream Content)>> DownloadAttachmentAsync(
+        Guid attachmentId,
+        CancellationToken cancellationToken = default)
+    {
+        if (fileStorage is null)
+            return Result.Failure<(WabRecordAttachmentDto, Stream)>(Error.Validation("wab.upload.unavailable", "File storage service is not configured."));
+
+        var att = await repository.GetRecordAttachmentByIdAsync(attachmentId, cancellationToken);
+        if (att is null)
+            return Result.Failure<(WabRecordAttachmentDto, Stream)>(Error.NotFound("wab.upload.not_found", "Attachment was not found."));
+
+        var streamResult = await fileStorage.OpenReadAsync(att.RelativePath, cancellationToken);
+        if (streamResult.IsFailure)
+            return Result.Failure<(WabRecordAttachmentDto, Stream)>(streamResult.Error);
+
+        return Result.Success((MapAttachmentDto(att), streamResult.Value));
+    }
+
+    public async Task<Result> DeleteAttachmentAsync(
+        Guid attachmentId,
+        CancellationToken cancellationToken = default)
+    {
+        var att = await repository.GetRecordAttachmentByIdAsync(attachmentId, cancellationToken);
+        if (att is null)
+            return Result.Failure(Error.NotFound("wab.upload.not_found", "Attachment was not found."));
+
+        if (fileStorage is not null)
+            await fileStorage.DeleteIfExistsAsync(att.RelativePath, cancellationToken);
+
+        await repository.RemoveRecordAttachmentAsync(att, cancellationToken);
+        await repository.SaveChangesAsync(cancellationToken);
+        return Result.Success();
+    }
+
+    private async Task<Result> VerifyChildRowBelongsToParentAsync(
+        WabChildSection section,
+        string parentKeyValue,
+        string childKeyValue,
+        CancellationToken cancellationToken)
+    {
+        var childTable = await repository.GetTableDetailAsync(section.ChildTableId, cancellationToken);
+        if (childTable is null)
+            return Result.Failure(Error.NotFound("wab.table.not_found", "Child table definition was not found."));
+
+        var dataTypes = await repository.GetDataTypesAsync(cancellationToken);
+        var byId = dataTypes.ToDictionary(dt => dt.Id);
+        var childDetail = MapToDetailDto(childTable, byId, duplicateExists: false);
+        var childPk = childDetail.Columns.FirstOrDefault(c => c.IsActive && c.IsPrimaryKey);
+        var childFk = childDetail.Columns.FirstOrDefault(c => c.IsActive && string.Equals(c.ColumnName, section.ChildFkColumnName, StringComparison.OrdinalIgnoreCase));
+
+        if (childPk is null || childFk is null)
+            return Result.Failure(Error.Validation("wab.child_section.invalid_keys", "Child table must have active primary key and foreign key columns."));
+
+        var selectCols = new List<string> { childPk.ColumnName, childFk.ColumnName };
+        if (!string.IsNullOrWhiteSpace(section.FilterColumnName) &&
+            !selectCols.Contains(section.FilterColumnName, StringComparer.OrdinalIgnoreCase))
+        {
+            selectCols.Add(section.FilterColumnName);
+        }
+
+        var res = await physicalSchemaExecutor.GetFilteredTableRecordsAsync(
+            childTable.Schema.Connection,
+            childTable.Schema.SchemaName,
+            childTable.TableName,
+            selectCols,
+            childPk,
+            childKeyValue,
+            childPk.ColumnName,
+            limit: 1,
+            cancellationToken);
+
+        if (res.IsFailure)
+            return Result.Failure(res.Error);
+
+        if (res.Value.Rows.Count == 0)
+            return Result.Failure(Error.NotFound("wab.record.not_found", "Child record was not found."));
+
+        res.Value.Rows[0].TryGetValue(childFk.ColumnName, out var actualParentKey);
+        if (!string.Equals(actualParentKey?.Trim(), parentKeyValue, StringComparison.OrdinalIgnoreCase))
+            return Result.Failure(Error.Validation("wab.child_section.parent_mismatch", "Child record does not belong to the selected parent record."));
+
+        if (!string.IsNullOrWhiteSpace(section.FilterColumnName) && !string.IsNullOrWhiteSpace(section.FilterValue))
+        {
+            res.Value.Rows[0].TryGetValue(section.FilterColumnName, out var actualFilterVal);
+            if (!string.Equals(actualFilterVal?.Trim(), section.FilterValue.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                return Result.Failure(Error.Validation(
+                    "wab.child_section.filter_mismatch",
+                    $"Child record does not belong to section '{section.SectionTitle}'."));
+            }
+        }
+
+        return Result.Success();
+    }
+
+    private static Dictionary<string, string?> BuildAutoChildRowValues(
+        WabTableDetailDto childDetail,
+        string fkColumnName,
+        string parentKeyValue,
+        string? filterColumnName,
+        string? filterValue,
+        string originalFileName)
+    {
+        var values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+        {
+            [fkColumnName] = parentKeyValue
+        };
+
+        if (!string.IsNullOrWhiteSpace(filterColumnName) && !string.IsNullOrWhiteSpace(filterValue))
+        {
+            values[filterColumnName] = filterValue.Trim();
+        }
+
+        var safeFileName = Path.GetFileName(originalFileName);
+        var titleWithoutExt = Path.GetFileNameWithoutExtension(safeFileName);
+        if (string.IsNullOrWhiteSpace(titleWithoutExt))
+            titleWithoutExt = safeFileName;
+
+        var labelCol = childDetail.Columns.FirstOrDefault(c =>
+            c.IsActive &&
+            !c.IsPrimaryKey &&
+            !c.IsForeignKey &&
+            !string.Equals(c.ColumnName, fkColumnName, StringComparison.OrdinalIgnoreCase) &&
+            (string.IsNullOrWhiteSpace(filterColumnName) ||
+             !string.Equals(c.ColumnName, filterColumnName, StringComparison.OrdinalIgnoreCase)) &&
+            c.DataTypeName.ToUpperInvariant() is "VARCHAR" or "CHAR" or "TEXT" &&
+            (c.ColumnName.Contains("name", StringComparison.OrdinalIgnoreCase) ||
+             c.ColumnName.Contains("title", StringComparison.OrdinalIgnoreCase) ||
+             c.ColumnName.Contains("file", StringComparison.OrdinalIgnoreCase) ||
+             c.ColumnName.Contains("label", StringComparison.OrdinalIgnoreCase) ||
+             c.ColumnName.Contains("description", StringComparison.OrdinalIgnoreCase)))
+            ?? childDetail.Columns.FirstOrDefault(c =>
+                c.IsActive &&
+                !c.IsPrimaryKey &&
+                !c.IsForeignKey &&
+                !string.Equals(c.ColumnName, fkColumnName, StringComparison.OrdinalIgnoreCase) &&
+                (string.IsNullOrWhiteSpace(filterColumnName) ||
+                 !string.Equals(c.ColumnName, filterColumnName, StringComparison.OrdinalIgnoreCase)) &&
+                c.DataTypeName.ToUpperInvariant() is "VARCHAR" or "CHAR" or "TEXT");
+
+        if (labelCol is not null)
+        {
+            var rawVal = labelCol.ColumnName.Contains("file", StringComparison.OrdinalIgnoreCase)
+                ? safeFileName
+                : titleWithoutExt;
+
+            if (labelCol.Length is > 0 && rawVal.Length > labelCol.Length.Value)
+                rawVal = rawVal[..labelCol.Length.Value];
+
+            values[labelCol.ColumnName] = rawVal;
+        }
+
+        return values;
+    }
+
+    private async Task ReassignPendingJsonAttachmentsAsync(
+        IReadOnlyList<WabColumnDto> activeCols,
+        IReadOnlyDictionary<string, string?> submitted,
+        IReadOnlyDictionary<string, string?> savedRow,
+        CancellationToken cancellationToken)
+    {
+        var pkCol = activeCols.FirstOrDefault(c => c.IsPrimaryKey)?.ColumnName;
+        if (string.IsNullOrWhiteSpace(pkCol) ||
+            !savedRow.TryGetValue(pkCol, out var newKey) ||
+            string.IsNullOrWhiteSpace(newKey))
+        {
+            return;
+        }
+
+        var attachmentIds = new HashSet<Guid>();
+        foreach (var col in activeCols.Where(c => c.IsJsonAttachment))
+        {
+            if (!submitted.TryGetValue(col.ColumnName, out var rawJson) || string.IsNullOrWhiteSpace(rawJson))
+                continue;
+
+            try
+            {
+                using var doc = JsonDocument.Parse(rawJson);
+                CollectAttachmentIds(doc.RootElement, attachmentIds);
+            }
+            catch
+            {
+                // Ignore malformed JSON here; DB insert already validated JSON syntax.
+            }
+        }
+
+        if (attachmentIds.Count == 0)
+            return;
+
+        var rows = await repository.GetAttachmentsByIdsAsync(attachmentIds, cancellationToken);
+        var changed = false;
+        foreach (var att in rows.Where(r => string.Equals(r.RecordKey, "pending", StringComparison.OrdinalIgnoreCase)))
+        {
+            att.ReassignRecordKey(newKey);
+            changed = true;
+        }
+
+        if (changed)
+            await repository.SaveChangesAsync(cancellationToken);
+    }
+
+    private static void CollectAttachmentIds(JsonElement element, HashSet<Guid> ids)
+    {
+        if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in element.EnumerateArray())
+                CollectAttachmentIds(item, ids);
+            return;
+        }
+
+        if (element.ValueKind != JsonValueKind.Object)
+            return;
+
+        foreach (var prop in element.EnumerateObject())
+        {
+            if (string.Equals(prop.Name, "attachmentId", StringComparison.OrdinalIgnoreCase) &&
+                prop.Value.ValueKind == JsonValueKind.String &&
+                Guid.TryParse(prop.Value.GetString(), out var attId))
+            {
+                ids.Add(attId);
+            }
+            else if (prop.Value.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
+            {
+                CollectAttachmentIds(prop.Value, ids);
+            }
+        }
+    }
+
+    private static (string AllowedExtensions, int MaxSizeMb, bool AllowMultiple, int? MaxFiles) ResolveJsonFieldUploadRules(
+        string? rawSchema,
+        string sectionKey,
+        string? fieldName)
+    {
+        const string defaultExts = WabChildSection.DefaultAllowedExtensions;
+        const int defaultMaxMb = 25;
+
+        if (string.IsNullOrWhiteSpace(rawSchema) || !rawSchema.TrimStart().StartsWith('{'))
+            return (defaultExts, defaultMaxMb, true, null);
+
+        try
+        {
+            using var doc = JsonDocument.Parse(rawSchema);
+            if (!doc.RootElement.TryGetProperty("sections", out var sectionsEl) ||
+                sectionsEl.ValueKind != JsonValueKind.Array)
+            {
+                return (defaultExts, defaultMaxMb, true, null);
+            }
+
+            foreach (var sec in sectionsEl.EnumerateArray())
+            {
+                if (sec.ValueKind != JsonValueKind.Object)
+                    continue;
+
+                var secKey = sec.TryGetProperty("key", out var kEl) ? NormalizeJsonGroupKey(kEl.GetString()) : string.Empty;
+                if (!string.Equals(secKey, sectionKey, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                if (!sec.TryGetProperty("fields", out var fieldsEl) || fieldsEl.ValueKind != JsonValueKind.Array)
+                    continue;
+
+                foreach (var fld in fieldsEl.EnumerateArray())
+                {
+                    if (fld.ValueKind != JsonValueKind.Object)
+                        continue;
+
+                    var fType = fld.TryGetProperty("type", out var tEl) ? tEl.GetString() : null;
+                    if (!string.Equals(fType, "file", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    var fName = fld.TryGetProperty("name", out var nEl) ? nEl.GetString() : null;
+                    if (!string.IsNullOrWhiteSpace(fieldName) &&
+                        !string.Equals(fName, fieldName.Trim(), StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    var exts = defaultExts;
+                    if (fld.TryGetProperty("acceptedTypes", out var accEl) && accEl.ValueKind == JsonValueKind.Array)
+                    {
+                        var list = accEl.EnumerateArray()
+                            .Where(x => x.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(x.GetString()))
+                            .Select(x => x.GetString()!.Trim())
+                            .ToList();
+                        if (list.Count > 0)
+                            exts = string.Join(",", list);
+                    }
+
+                    var maxMb = defaultMaxMb;
+                    if (fld.TryGetProperty("maxSizeMB", out var mbEl) && mbEl.TryGetInt32(out var parsedMb) && parsedMb > 0)
+                        maxMb = Math.Clamp(parsedMb, 1, 100);
+
+                    var multiple = !fld.TryGetProperty("multiple", out var mulEl) || mulEl.ValueKind != JsonValueKind.False;
+
+                    int? maxFiles = null;
+                    if (fld.TryGetProperty("maxFiles", out var mfEl) && mfEl.TryGetInt32(out var parsedMaxFiles) && parsedMaxFiles > 0)
+                        maxFiles = parsedMaxFiles;
+
+                    return (exts, maxMb, multiple, maxFiles);
+                }
+            }
+        }
+        catch
+        {
+            // Fallback to defaults if custom/unparseable
+        }
+
+        return (defaultExts, defaultMaxMb, true, null);
+    }
+
+    private static string NormalizeJsonGroupKey(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return string.Empty;
+
+        var lowered = raw.Trim().ToLowerInvariant();
+        var chars = lowered
+            .Select(ch => char.IsLetterOrDigit(ch) ? ch : '_')
+            .ToArray();
+        var collapsed = Regex.Replace(new string(chars), "_+", "_").Trim('_');
+        return collapsed;
+    }
+
+    private static WabRecordAttachmentDto MapAttachmentDto(WabRecordAttachment a) =>
+        new(
+            a.Id,
+            a.TableId,
+            a.RecordKey,
+            a.ChildSectionId,
+            a.OriginalFileName,
+            a.ContentType,
+            a.SizeBytes,
+            a.CreatedAt,
+            a.TableName,
+            a.DocumentType);
 }

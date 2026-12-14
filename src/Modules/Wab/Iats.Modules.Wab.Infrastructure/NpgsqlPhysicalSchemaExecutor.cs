@@ -704,14 +704,130 @@ public sealed class NpgsqlPhysicalSchemaExecutor(IConfiguration configuration)
         }
     }
 
-    public async Task<Result<WabTableRecordsDto>> GetTableRecordsAsync(
+    public Task<Result<WabTableRecordsDto>> GetTableRecordsAsync(
         WabDatabaseConnection connection,
         string schemaName,
         string tableName,
         IReadOnlyList<string> columns,
         string? orderByColumn = null,
         int limit = 50,
+        CancellationToken cancellationToken = default) =>
+        QueryTableRecordsCoreAsync(
+            connection,
+            schemaName,
+            tableName,
+            columns,
+            filters: [],
+            orderByColumn,
+            limit,
+            cancellationToken);
+
+    public Task<Result<WabTableRecordsDto>> GetFilteredTableRecordsAsync(
+        WabDatabaseConnection connection,
+        string schemaName,
+        string tableName,
+        IReadOnlyList<string> columns,
+        WabColumnDto filterColumn,
+        string filterValue,
+        string? orderByColumn = null,
+        int limit = 100,
+        CancellationToken cancellationToken = default) =>
+        QueryTableRecordsCoreAsync(
+            connection,
+            schemaName,
+            tableName,
+            columns,
+            filters: [(filterColumn, filterValue)],
+            orderByColumn,
+            limit,
+            cancellationToken);
+
+    public Task<Result<WabTableRecordsDto>> GetMultiFilteredTableRecordsAsync(
+        WabDatabaseConnection connection,
+        string schemaName,
+        string tableName,
+        IReadOnlyList<string> columns,
+        IReadOnlyList<(WabColumnDto Column, string Value)> filters,
+        string? orderByColumn = null,
+        int limit = 100,
+        CancellationToken cancellationToken = default) =>
+        QueryTableRecordsCoreAsync(
+            connection,
+            schemaName,
+            tableName,
+            columns,
+            filters,
+            orderByColumn,
+            limit,
+            cancellationToken);
+
+    public async Task<Result> DeleteTableRecordAsync(
+        WabDatabaseConnection connection,
+        string schemaName,
+        string tableName,
+        WabColumnDto keyColumn,
+        string rawKeyValue,
         CancellationToken cancellationToken = default)
+    {
+        if (!WabIdentifierRules.IsValidSchemaName(schemaName, out var schemaErr))
+            return Result.Failure(Error.Validation("wab.schema.invalid_name", schemaErr!));
+
+        if (!WabIdentifierRules.IsValidIdentifier(tableName, "Table name", out var tblErr))
+            return Result.Failure(Error.Validation("wab.table.invalid_name", tblErr!));
+
+        if (!WabIdentifierRules.IsValidIdentifier(keyColumn.ColumnName, "Primary key column", out var pkErr))
+            return Result.Failure(Error.Validation("wab.column.invalid_name", pkErr!));
+
+        var connectionString = ResolveConnectionString(connection);
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            return Result.Failure(Error.Validation(
+                "wab.connection.secret_missing",
+                $"Cannot delete record on '{connection.ConnectionName}': no credential secret is configured."));
+        }
+
+        if (!TryCreateTypedParameter("@pk", keyColumn, rawKeyValue, out var pkParam, out var pkConvErr))
+            return Result.Failure(Error.Validation("wab.record.invalid_key", pkConvErr!));
+
+        var quotedSchema = WabPostgreSqlDdlGenerator.QuoteIdent(schemaName);
+        var quotedTable = WabPostgreSqlDdlGenerator.QuoteIdent(tableName);
+        var quotedPk = WabPostgreSqlDdlGenerator.QuoteIdent(keyColumn.ColumnName);
+        var sql = $"DELETE FROM {quotedSchema}.{quotedTable} WHERE {quotedPk} = @pk;";
+
+        try
+        {
+            await using var conn = new NpgsqlConnection(connectionString);
+            await conn.OpenAsync(cancellationToken);
+            await using var cmd = new NpgsqlCommand(sql, conn);
+            cmd.Parameters.Add(pkParam!);
+
+            var affected = await cmd.ExecuteNonQueryAsync(cancellationToken);
+            if (affected == 0)
+            {
+                return Result.Failure(Error.NotFound(
+                    "wab.record.not_found",
+                    $"Record with key '{rawKeyValue}' was not found in '{schemaName}.{tableName}'."));
+            }
+
+            return Result.Success();
+        }
+        catch (Exception ex)
+        {
+            return Result.Failure(new Error(
+                "wab.record.delete_failed",
+                $"Failed to delete record from '{schemaName}.{tableName}': {ex.Message}"));
+        }
+    }
+
+    private async Task<Result<WabTableRecordsDto>> QueryTableRecordsCoreAsync(
+        WabDatabaseConnection connection,
+        string schemaName,
+        string tableName,
+        IReadOnlyList<string> columns,
+        IReadOnlyList<(WabColumnDto Column, string Value)> filters,
+        string? orderByColumn,
+        int limit,
+        CancellationToken cancellationToken)
     {
         if (!WabIdentifierRules.IsValidSchemaName(schemaName, out var schemaErr))
             return Result.Failure<WabTableRecordsDto>(Error.Validation("wab.schema.invalid_name", schemaErr!));
@@ -734,6 +850,25 @@ public sealed class NpgsqlPhysicalSchemaExecutor(IConfiguration configuration)
                 $"Cannot query records on '{connection.ConnectionName}': no credential secret is configured."));
         }
 
+        var filterParams = new List<NpgsqlParameter>(filters.Count);
+        var filterClauses = new List<string>(filters.Count);
+        for (var i = 0; i < filters.Count; i++)
+        {
+            var (fCol, fVal) = filters[i];
+            if (!WabIdentifierRules.IsValidIdentifier(fCol.ColumnName, "Filter column", out var fErr))
+                return Result.Failure<WabTableRecordsDto>(Error.Validation("wab.column.invalid_name", fErr!));
+
+            if (!TryCreateTypedParameter($"@filterVal{i}", fCol, fVal, out var fParam, out var fConvErr))
+                return Result.Failure<WabTableRecordsDto>(Error.Validation("wab.record.invalid_filter", fConvErr!));
+
+            filterClauses.Add($"{WabPostgreSqlDdlGenerator.QuoteIdent(fCol.ColumnName)} = @filterVal{i}");
+            filterParams.Add(fParam!);
+        }
+
+        var whereClause = filterClauses.Count > 0
+            ? $" WHERE {string.Join(" AND ", filterClauses)}"
+            : string.Empty;
+
         var quotedSchema = WabPostgreSqlDdlGenerator.QuoteIdent(schemaName);
         var quotedTable = WabPostgreSqlDdlGenerator.QuoteIdent(tableName);
         var selectCols = string.Join(", ", validCols.Select(c => $"{WabPostgreSqlDdlGenerator.QuoteIdent(c)}::text"));
@@ -742,13 +877,16 @@ public sealed class NpgsqlPhysicalSchemaExecutor(IConfiguration configuration)
             : string.Empty;
         var safeLimit = Math.Clamp(limit, 1, 200);
 
-        var sql = $"SELECT {selectCols} FROM {quotedSchema}.{quotedTable}{orderClause} LIMIT {safeLimit};";
+        var sql = $"SELECT {selectCols} FROM {quotedSchema}.{quotedTable}{whereClause}{orderClause} LIMIT {safeLimit};";
 
         try
         {
             await using var conn = new NpgsqlConnection(connectionString);
             await conn.OpenAsync(cancellationToken);
             await using var cmd = new NpgsqlCommand(sql, conn);
+            foreach (var fp in filterParams)
+                cmd.Parameters.Add(fp);
+
             await using var rdr = await cmd.ExecuteReaderAsync(cancellationToken);
 
             var rows = new List<IReadOnlyDictionary<string, string?>>();

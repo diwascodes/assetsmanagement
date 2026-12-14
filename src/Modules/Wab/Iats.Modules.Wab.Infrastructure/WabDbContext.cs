@@ -12,6 +12,8 @@ public sealed class WabDbContext(DbContextOptions<WabDbContext> options) : DbCon
     public DbSet<WabSchema> Schemas => Set<WabSchema>();
     public DbSet<WabTable> Tables => Set<WabTable>();
     public DbSet<WabColumn> Columns => Set<WabColumn>();
+    public DbSet<WabChildSection> ChildSections => Set<WabChildSection>();
+    public DbSet<WabRecordAttachment> RecordAttachments => Set<WabRecordAttachment>();
     public DbSet<WabDataType> DataTypes => Set<WabDataType>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)

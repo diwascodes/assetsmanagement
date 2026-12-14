@@ -3,8 +3,11 @@ using Iats.Modules.Wab.Api.Controllers;
 using Iats.Modules.Wab.Api.Models;
 using Iats.Modules.Wab.Application;
 using Iats.Modules.Wab.Domain;
+using Iats.Modules.Wab.Infrastructure;
 using Iats.SharedKernel;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Configuration;
 using Moq;
 
 namespace Iats.Modules.Wab.UnitTests;
@@ -808,5 +811,752 @@ public class WabTableDesignerTests
         candidates.Should().HaveCount(3);
         candidates[0].ColumnName.Should().Be("location_id");
         candidates[0].IsSuggested.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task SaveChildSectionAsync_ValidatesParentChildFk_AndPersistsSupportsUploadFlag()
+    {
+        var env = WabSeedCatalog.GetEnvironments().Single(e => e.Code == "DEV");
+        var conn = new WabDatabaseConnection(env.Id, "pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
+        var schema = new WabSchema(conn.Id, "public", "Public", "Assets");
+        typeof(WabSchema).GetProperty(nameof(WabSchema.Connection))!.SetValue(schema, conn);
+        typeof(WabDatabaseConnection).GetProperty(nameof(WabDatabaseConnection.Environment))!.SetValue(conn, env);
+
+        var dataTypes = WabSeedCatalog.GetDataTypes();
+        var bigint = dataTypes.Single(d => d.TypeName == "BIGINT");
+
+        var parentTable = new WabTable(schema.Id, "it_asset_laptop", "Laptop", "Assets");
+        typeof(WabTable).GetProperty(nameof(WabTable.Schema))!.SetValue(parentTable, schema);
+        parentTable.Columns.Add(new WabColumn(parentTable.Id, bigint.Id, 1, "id", "ID", isPrimaryKey: true, isNullable: false, identityMode: "ALWAYS"));
+
+        var childTable = new WabTable(schema.Id, "it_asset_manual", "Manuals", "Assets");
+        typeof(WabTable).GetProperty(nameof(WabTable.Schema))!.SetValue(childTable, schema);
+        childTable.Columns.Add(new WabColumn(childTable.Id, bigint.Id, 1, "id", "ID", isPrimaryKey: true, isNullable: false, identityMode: "ALWAYS"));
+        childTable.Columns.Add(new WabColumn(childTable.Id, bigint.Id, 2, "asset_id", "Asset", isForeignKey: true, fkReference: "public.it_asset_laptop(id) ON DELETE CASCADE"));
+
+        var repo = new Mock<IWabTableDesignerRepository>();
+        var executor = new Mock<IPhysicalSchemaExecutor>();
+
+        repo.Setup(r => r.GetTableDetailAsync(parentTable.Id, It.IsAny<CancellationToken>())).ReturnsAsync(parentTable);
+        repo.Setup(r => r.GetTableDetailAsync(childTable.Id, It.IsAny<CancellationToken>())).ReturnsAsync(childTable);
+        repo.Setup(r => r.GetChildSectionsAsync(parentTable.Id, It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        repo.Setup(r => r.GetDataTypesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(dataTypes);
+
+        var sut = new WabTableDesignerService(repo.Object, executor.Object);
+
+        var invalidFk = await sut.SaveChildSectionAsync(
+            parentTable.Id,
+            new SaveWabChildSectionRequest(null, childTable.Id, "wrong_col", "Manuals", SupportsUpload: true));
+        invalidFk.IsFailure.Should().BeTrue();
+        invalidFk.Error.Code.Should().Be("wab.child_section.fk_mismatch");
+
+        var valid = await sut.SaveChildSectionAsync(
+            parentTable.Id,
+            new SaveWabChildSectionRequest(null, childTable.Id, "asset_id", "Manuals", SupportsUpload: true, AllowMultipleFiles: true, MaxFileSizeMb: 15),
+            "admin");
+        valid.IsSuccess.Should().BeTrue();
+        valid.Value.SupportsUpload.Should().BeTrue();
+        valid.Value.AllowMultipleFiles.Should().BeTrue();
+        valid.Value.MaxFileSizeMb.Should().Be(15);
+        repo.Verify(r => r.AddChildSectionAsync(It.IsAny<WabChildSection>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task UploadChildAttachmentsAsync_SupportsMultipleFiles_AndAutoCreatesChildRowsWhenChildKeyIsNull()
+    {
+        var env = WabSeedCatalog.GetEnvironments().Single(e => e.Code == "DEV");
+        var conn = new WabDatabaseConnection(env.Id, "pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
+        var schema = new WabSchema(conn.Id, "public", "Public", "Assets");
+        typeof(WabSchema).GetProperty(nameof(WabSchema.Connection))!.SetValue(schema, conn);
+        typeof(WabDatabaseConnection).GetProperty(nameof(WabDatabaseConnection.Environment))!.SetValue(conn, env);
+
+        var dataTypes = WabSeedCatalog.GetDataTypes();
+        var bigint = dataTypes.Single(d => d.TypeName == "BIGINT");
+        var varchar = dataTypes.Single(d => d.TypeName == "VARCHAR");
+
+        var parentTable = new WabTable(schema.Id, "it_asset_laptop", "Laptop", "Assets");
+        parentTable.MarkCreated("admin");
+        var childTable = new WabTable(schema.Id, "it_asset_manual", "Manuals", "Assets");
+        childTable.MarkCreated("admin");
+        typeof(WabTable).GetProperty(nameof(WabTable.Schema))!.SetValue(childTable, schema);
+        childTable.Columns.Add(new WabColumn(childTable.Id, bigint.Id, 1, "id", "ID", isPrimaryKey: true, isNullable: false, identityMode: "ALWAYS", inForm: false));
+        childTable.Columns.Add(new WabColumn(childTable.Id, bigint.Id, 2, "asset_id", "Asset", isForeignKey: true, fkReference: "public.it_asset_laptop(id)", isNullable: false, inForm: true));
+        childTable.Columns.Add(new WabColumn(childTable.Id, varchar.Id, 3, "title", "Title", length: 100, isNullable: false, inForm: true));
+
+        var section = new WabChildSection(parentTable.Id, childTable.Id, "asset_id", "Manuals", supportsUpload: true, allowMultipleFiles: true);
+        var repo = new Mock<IWabTableDesignerRepository>();
+        var executor = new Mock<IPhysicalSchemaExecutor>();
+        var storage = new Mock<IWabFileStorageService>();
+
+        repo.Setup(r => r.GetChildSectionAsync(section.Id, It.IsAny<CancellationToken>())).ReturnsAsync(section);
+        repo.Setup(r => r.GetTableDetailAsync(childTable.Id, It.IsAny<CancellationToken>())).ReturnsAsync(childTable);
+        repo.Setup(r => r.GetDataTypesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(dataTypes);
+
+        var nextId = 100;
+        executor.Setup(e => e.InsertTableRecordAsync(
+                conn,
+                "public",
+                "it_asset_manual",
+                It.IsAny<IReadOnlyList<(WabColumnDto Column, string? RawValue)>>(),
+                It.IsAny<IReadOnlyList<string>>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                var k = (++nextId).ToString();
+                return Result.Success<IReadOnlyDictionary<string, string?>>(new Dictionary<string, string?> { ["id"] = k });
+            });
+
+        storage.Setup(s => s.SaveAsync(
+                childTable.Id,
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<Stream>(),
+                It.IsAny<long>(),
+                It.IsAny<string?>(),
+                It.IsAny<int>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Guid _, string _, string fileName, string ct, Stream _, long len, string? _, int _, CancellationToken _) =>
+                Result.Success(new WabStoredFileResult($"stored_{fileName}", $"rel/{fileName}", ct, len)));
+
+        var sut = new WabTableDesignerService(repo.Object, executor.Object, fileStorage: storage.Object);
+
+        await using var ms1 = new MemoryStream([1, 2, 3]);
+        await using var ms2 = new MemoryStream([4, 5, 6, 7]);
+        var files = new List<WabUploadFileInput>
+        {
+            new("setup_guide.pdf", "application/pdf", 3, ms1),
+            new("warranty.pdf", "application/pdf", 4, ms2)
+        };
+
+        var result = await sut.UploadChildAttachmentsAsync(parentTable.Id, section.Id, "42", null, files, "admin");
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value.Should().HaveCount(2);
+        result.Value.Select(a => a.OriginalFileName).Should().BeEquivalentTo(["setup_guide.pdf", "warranty.pdf"]);
+        repo.Verify(r => r.AddRecordAttachmentAsync(It.IsAny<WabRecordAttachment>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+    }
+
+    [Fact]
+    public async Task LocalWabFileStorageService_SavesReadsDeletes_AndRejectsInvalidExtensions()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "wab_upload_tests_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var config = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?> { ["Wab:UploadRootPath"] = tempDir })
+                .Build();
+            var storage = new LocalWabFileStorageService(config);
+            var tableId = Guid.NewGuid();
+
+            await using var badStream = new MemoryStream([1, 2, 3]);
+            var rejected = await storage.SaveAsync(tableId, "10", "malware.exe", "application/octet-stream", badStream, 3, ".pdf,.png", 5);
+            rejected.IsFailure.Should().BeTrue();
+            rejected.Error.Code.Should().Be("wab.upload.invalid_extension");
+
+            await using var goodStream = new MemoryStream("hello pdf"u8.ToArray());
+            var saved = await storage.SaveAsync(tableId, "10", "manual.pdf", "application/pdf", goodStream, 9, ".pdf,.png", 5);
+            saved.IsSuccess.Should().BeTrue();
+
+            var readRes = await storage.OpenReadAsync(saved.Value.RelativePath);
+            readRes.IsSuccess.Should().BeTrue();
+            await using (readRes.Value)
+            {
+                using var reader = new StreamReader(readRes.Value);
+                (await reader.ReadToEndAsync()).Should().Be("hello pdf");
+            }
+
+            await storage.DeleteIfExistsAsync(saved.Value.RelativePath);
+            var afterDelete = await storage.OpenReadAsync(saved.Value.RelativePath);
+            afterDelete.IsFailure.Should().BeTrue();
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task WabTableFormDesignerUiController_UploadChildAttachments_AndDownloadAttachment_WorkCorrectly()
+    {
+        var tableService = new Mock<IWabTableDesignerService>();
+        var tableId = Guid.NewGuid();
+        var sectionId = Guid.NewGuid();
+        var attId = Guid.NewGuid();
+
+        tableService.Setup(s => s.UploadChildAttachmentsAsync(
+                tableId,
+                sectionId,
+                "42",
+                "101",
+                It.Is<IReadOnlyList<WabUploadFileInput>>(f => f.Count == 2),
+                It.IsAny<string?>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Success<IReadOnlyList<WabRecordAttachmentDto>>([
+                new WabRecordAttachmentDto(attId, Guid.NewGuid(), "101", sectionId, "a.pdf", "application/pdf", 5, DateTimeOffset.UtcNow),
+                new WabRecordAttachmentDto(Guid.NewGuid(), Guid.NewGuid(), "101", sectionId, "b.png", "image/png", 8, DateTimeOffset.UtcNow)
+            ]));
+
+        var downloadStream = new MemoryStream([1, 2, 3, 4, 5]);
+        tableService.Setup(s => s.DownloadAttachmentAsync(attId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Success<(WabRecordAttachmentDto Metadata, Stream Content)>((
+                new WabRecordAttachmentDto(attId, Guid.NewGuid(), "101", sectionId, "a.pdf", "application/pdf", 5, DateTimeOffset.UtcNow),
+                downloadStream)));
+
+        var controller = new WabTableFormDesignerUiController(tableService.Object);
+        var f1 = new FormFile(new MemoryStream([1, 2, 3, 4, 5]), 0, 5, "files", "a.pdf") { Headers = new HeaderDictionary(), ContentType = "application/pdf" };
+        var f2 = new FormFile(new MemoryStream([1, 2, 3, 4, 5, 6, 7, 8]), 0, 8, "files", "b.png") { Headers = new HeaderDictionary(), ContentType = "image/png" };
+
+        var uploadRes = await controller.UploadChildAttachments(tableId, sectionId, "42", "101", [f1, f2]);
+        var ok = uploadRes.Should().BeOfType<OkObjectResult>().Subject;
+        var list = ok.Value.Should().BeAssignableTo<IReadOnlyList<WabRecordAttachmentDto>>().Subject;
+        list.Should().HaveCount(2);
+
+        var dlRes = await controller.DownloadAttachment(attId);
+        var fileRes = dlRes.Should().BeOfType<FileStreamResult>().Subject;
+        fileRes.FileDownloadName.Should().Be("a.pdf");
+        fileRes.ContentType.Should().Be("application/pdf");
+    }
+
+    [Fact]
+    public async Task SaveChildSectionAsync_AllowsMultipleSectionsForSameChildTable_WhenFilterDiffers()
+    {
+        var env = WabSeedCatalog.GetEnvironments().Single(e => e.Code == "DEV");
+        var conn = new WabDatabaseConnection(env.Id, "pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
+        var schema = new WabSchema(conn.Id, "public", "Public", "Assets");
+        typeof(WabSchema).GetProperty(nameof(WabSchema.Connection))!.SetValue(schema, conn);
+        typeof(WabDatabaseConnection).GetProperty(nameof(WabDatabaseConnection.Environment))!.SetValue(conn, env);
+
+        var dataTypes = WabSeedCatalog.GetDataTypes();
+        var bigint = dataTypes.Single(d => d.TypeName == "BIGINT");
+        var varchar = dataTypes.Single(d => d.TypeName == "VARCHAR");
+
+        var parentTable = new WabTable(schema.Id, "it_asset_laptop", "Laptop", "Assets");
+        typeof(WabTable).GetProperty(nameof(WabTable.Schema))!.SetValue(parentTable, schema);
+        parentTable.Columns.Add(new WabColumn(parentTable.Id, bigint.Id, 1, "id", "ID", isPrimaryKey: true, isNullable: false, identityMode: "ALWAYS"));
+
+        var childTable = new WabTable(schema.Id, "asset_document", "Asset Document", "Assets");
+        typeof(WabTable).GetProperty(nameof(WabTable.Schema))!.SetValue(childTable, schema);
+        childTable.Columns.Add(new WabColumn(childTable.Id, bigint.Id, 1, "id", "ID", isPrimaryKey: true, isNullable: false, identityMode: "ALWAYS"));
+        childTable.Columns.Add(new WabColumn(childTable.Id, bigint.Id, 2, "asset_id", "Asset", isForeignKey: true, fkReference: "public.it_asset_laptop(id) ON DELETE CASCADE"));
+        childTable.Columns.Add(new WabColumn(childTable.Id, varchar.Id, 3, "document_type", "Document Type", length: 50));
+
+        var existingManualSection = new WabChildSection(
+            parentTable.Id, childTable.Id, "asset_id", "Manuals",
+            supportsUpload: true, allowMultipleFiles: true,
+            filterColumnName: "document_type", filterValue: "Manual");
+
+        var repo = new Mock<IWabTableDesignerRepository>();
+        var executor = new Mock<IPhysicalSchemaExecutor>();
+        repo.Setup(r => r.GetTableDetailAsync(parentTable.Id, It.IsAny<CancellationToken>())).ReturnsAsync(parentTable);
+        repo.Setup(r => r.GetTableDetailAsync(childTable.Id, It.IsAny<CancellationToken>())).ReturnsAsync(childTable);
+        repo.Setup(r => r.GetChildSectionsAsync(parentTable.Id, It.IsAny<CancellationToken>())).ReturnsAsync([existingManualSection]);
+        repo.Setup(r => r.GetDataTypesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(dataTypes);
+
+        var sut = new WabTableDesignerService(repo.Object, executor.Object);
+
+        var duplicateFilter = await sut.SaveChildSectionAsync(
+            parentTable.Id,
+            new SaveWabChildSectionRequest(null, childTable.Id, "asset_id", "Manuals Copy", SupportsUpload: true, FilterColumnName: "document_type", FilterValue: "Manual"));
+        duplicateFilter.IsFailure.Should().BeTrue();
+        duplicateFilter.Error.Code.Should().Be("wab.child_section.duplicate");
+
+        var screenshotRes = await sut.SaveChildSectionAsync(
+            parentTable.Id,
+            new SaveWabChildSectionRequest(null, childTable.Id, "asset_id", "Screenshots", SupportsUpload: true, FilterColumnName: "document_type", FilterValue: "Screenshot"),
+            "admin");
+        screenshotRes.IsSuccess.Should().BeTrue();
+        screenshotRes.Value.FilterColumnName.Should().Be("document_type");
+        screenshotRes.Value.FilterValue.Should().Be("Screenshot");
+        screenshotRes.Value.ChildFormFields.Should().NotContain(f => f.ColumnName == "document_type");
+    }
+
+    [Fact]
+    public async Task UploadChildAttachmentsAsync_AutoTagsFilterColumnAndAttachmentMetadata()
+    {
+        var env = WabSeedCatalog.GetEnvironments().Single(e => e.Code == "DEV");
+        var conn = new WabDatabaseConnection(env.Id, "pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
+        var schema = new WabSchema(conn.Id, "public", "Public", "Assets");
+        typeof(WabSchema).GetProperty(nameof(WabSchema.Connection))!.SetValue(schema, conn);
+        typeof(WabDatabaseConnection).GetProperty(nameof(WabDatabaseConnection.Environment))!.SetValue(conn, env);
+
+        var dataTypes = WabSeedCatalog.GetDataTypes();
+        var bigint = dataTypes.Single(d => d.TypeName == "BIGINT");
+        var varchar = dataTypes.Single(d => d.TypeName == "VARCHAR");
+
+        var parentTable = new WabTable(schema.Id, "it_asset_laptop", "Laptop", "Assets");
+        parentTable.MarkCreated("admin");
+        var childTable = new WabTable(schema.Id, "asset_document", "Asset Document", "Assets");
+        childTable.MarkCreated("admin");
+        typeof(WabTable).GetProperty(nameof(WabTable.Schema))!.SetValue(childTable, schema);
+        childTable.Columns.Add(new WabColumn(childTable.Id, bigint.Id, 1, "id", "ID", isPrimaryKey: true, isNullable: false, identityMode: "ALWAYS", inForm: false));
+        childTable.Columns.Add(new WabColumn(childTable.Id, bigint.Id, 2, "asset_id", "Asset", isForeignKey: true, fkReference: "public.it_asset_laptop(id)", isNullable: false, inForm: true));
+        childTable.Columns.Add(new WabColumn(childTable.Id, varchar.Id, 3, "document_type", "Document Type", length: 50, isNullable: false, inForm: true));
+        childTable.Columns.Add(new WabColumn(childTable.Id, varchar.Id, 4, "title", "Title", length: 100, isNullable: false, inForm: true));
+
+        var section = new WabChildSection(
+            parentTable.Id, childTable.Id, "asset_id", "Screenshots",
+            supportsUpload: true, allowMultipleFiles: true,
+            filterColumnName: "document_type", filterValue: "Screenshot");
+
+        var repo = new Mock<IWabTableDesignerRepository>();
+        var executor = new Mock<IPhysicalSchemaExecutor>();
+        var storage = new Mock<IWabFileStorageService>();
+        WabRecordAttachment? capturedAttachment = null;
+
+        repo.Setup(r => r.GetChildSectionAsync(section.Id, It.IsAny<CancellationToken>())).ReturnsAsync(section);
+        repo.Setup(r => r.GetTableDetailAsync(childTable.Id, It.IsAny<CancellationToken>())).ReturnsAsync(childTable);
+        repo.Setup(r => r.GetDataTypesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(dataTypes);
+        repo.Setup(r => r.AddRecordAttachmentAsync(It.IsAny<WabRecordAttachment>(), It.IsAny<CancellationToken>()))
+            .Callback<WabRecordAttachment, CancellationToken>((a, _) => capturedAttachment = a)
+            .Returns(Task.CompletedTask);
+
+        executor.Setup(e => e.InsertTableRecordAsync(
+                conn,
+                "public",
+                "asset_document",
+                It.Is<IReadOnlyList<(WabColumnDto Column, string? RawValue)>>(v =>
+                    v.Any(x => x.Column.ColumnName == "document_type" && x.RawValue == "Screenshot") &&
+                    v.Any(x => x.Column.ColumnName == "asset_id" && x.RawValue == "42")),
+                It.IsAny<IReadOnlyList<string>>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Success<IReadOnlyDictionary<string, string?>>(new Dictionary<string, string?> { ["id"] = "501" }));
+
+        storage.Setup(s => s.SaveAsync(
+                childTable.Id, "501", "front_view.png", "image/png",
+                It.IsAny<Stream>(), 4, It.IsAny<string?>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Success(new WabStoredFileResult("stored.png", "rel/stored.png", "image/png", 4)));
+
+        var sut = new WabTableDesignerService(repo.Object, executor.Object, fileStorage: storage.Object);
+
+        await using var ms = new MemoryStream([1, 2, 3, 4]);
+        var res = await sut.UploadChildAttachmentsAsync(
+            parentTable.Id, section.Id, "42", null,
+            [new WabUploadFileInput("front_view.png", "image/png", 4, ms)], "admin");
+
+        res.IsSuccess.Should().BeTrue();
+        capturedAttachment.Should().NotBeNull();
+        capturedAttachment!.TableName.Should().Be("public.asset_document");
+        capturedAttachment.DocumentType.Should().Be("Screenshot");
+    }
+
+    [Fact]
+    public async Task SaveDraftAsync_PersistsJsonAttachmentFlagsOnJsonb_AndClearsOnNonJsonTypes()
+    {
+        var env = WabSeedCatalog.GetEnvironments().Single(e => e.Code == "DEV");
+        var conn = new WabDatabaseConnection(env.Id, "pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
+        var schema = new WabSchema(conn.Id, "public", "Public", "Assets");
+        typeof(WabSchema).GetProperty(nameof(WabSchema.Connection))!.SetValue(schema, conn);
+        typeof(WabDatabaseConnection).GetProperty(nameof(WabDatabaseConnection.Environment))!.SetValue(conn, env);
+
+        var table = new WabTable(schema.Id, "it_asset_laptop", "Laptop", "Assets");
+        typeof(WabTable).GetProperty(nameof(WabTable.Schema))!.SetValue(table, schema);
+
+        var dataTypes = WabSeedCatalog.GetDataTypes();
+        var repo = new Mock<IWabTableDesignerRepository>();
+        var executor = new Mock<IPhysicalSchemaExecutor>();
+
+        repo.Setup(r => r.GetTableForUpdateAsync(table.Id, It.IsAny<CancellationToken>())).ReturnsAsync(table);
+        repo.Setup(r => r.GetSchemaWithConnectionAsync(schema.Id, It.IsAny<CancellationToken>())).ReturnsAsync(schema);
+        repo.Setup(r => r.TableExistsAsync(schema.Id, "it_asset_laptop", table.Id, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        repo.Setup(r => r.GetDataTypesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(dataTypes);
+        repo.Setup(r => r.ReplaceColumnsAsync(table, It.IsAny<IReadOnlyList<WabColumn>>(), It.IsAny<CancellationToken>()))
+            .Callback<WabTable, IReadOnlyList<WabColumn>, CancellationToken>((t, cols, _) =>
+            {
+                t.Columns.Clear();
+                foreach (var c in cols) t.Columns.Add(c);
+            })
+            .Returns(Task.CompletedTask);
+        repo.Setup(r => r.GetTableDetailAsync(table.Id, It.IsAny<CancellationToken>())).ReturnsAsync(table);
+
+        var sut = new WabTableDesignerService(repo.Object, executor.Object);
+
+        var request = new SaveWabTableDraftRequest(
+            schema.Id,
+            "it_asset_laptop",
+            "Laptop",
+            "Assets",
+            "Transactional",
+            "Draft",
+            "Laptop assets",
+            AuditEnabled: true,
+            [
+                new SaveWabColumnRequest(null, "id", "ID", null, "BIGINT", null, null, null, true, false, null, false, true, null, "ALWAYS", true, false, true),
+                new SaveWabColumnRequest(null, "documents_json", "Documents", null, "JSONB", null, null, null, false, false, null, true, false, null, "NONE", true, true, true, IsJsonAttachment: true, JsonAttachmentTypes: "manual, invoice"),
+                new SaveWabColumnRequest(null, "remarks", "Remarks", null, "VARCHAR", 100, null, null, false, false, null, true, false, null, "NONE", true, true, true, IsJsonAttachment: true, JsonAttachmentTypes: "manual")
+            ]);
+
+        var result = await sut.SaveDraftAsync(table.Id, request, "admin");
+        result.IsSuccess.Should().BeTrue();
+        var jsonCol = result.Value.Columns.Single(c => c.ColumnName == "documents_json");
+        jsonCol.IsJsonAttachment.Should().BeTrue();
+        jsonCol.JsonAttachmentTypes.Should().Be("manual, invoice");
+
+        var textCol = result.Value.Columns.Single(c => c.ColumnName == "remarks");
+        textCol.IsJsonAttachment.Should().BeFalse();
+        textCol.JsonAttachmentTypes.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task UploadJsonColumnAttachmentsAsync_NormalizesTypeKey_AndSaveRecordReassignsPendingKey()
+    {
+        var env = WabSeedCatalog.GetEnvironments().Single(e => e.Code == "DEV");
+        var conn = new WabDatabaseConnection(env.Id, "pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
+        var schema = new WabSchema(conn.Id, "public", "Public", "Assets");
+        typeof(WabSchema).GetProperty(nameof(WabSchema.Connection))!.SetValue(schema, conn);
+        typeof(WabDatabaseConnection).GetProperty(nameof(WabDatabaseConnection.Environment))!.SetValue(conn, env);
+
+        var dataTypes = WabSeedCatalog.GetDataTypes();
+        var bigint = dataTypes.Single(d => d.TypeName == "BIGINT");
+        var jsonb = dataTypes.Single(d => d.TypeName == "JSONB");
+
+        var table = new WabTable(schema.Id, "it_asset_laptop", "Laptop", "Assets");
+        table.MarkCreated("admin");
+        typeof(WabTable).GetProperty(nameof(WabTable.Schema))!.SetValue(table, schema);
+        table.Columns.Add(new WabColumn(table.Id, bigint.Id, 1, "id", "ID", isPrimaryKey: true, isNullable: false, identityMode: "ALWAYS", inForm: false));
+        table.Columns.Add(new WabColumn(table.Id, jsonb.Id, 2, "documents", "Documents", isNullable: true, inForm: true, isJsonAttachment: true, jsonAttachmentTypes: "manual, invoice"));
+
+        var repo = new Mock<IWabTableDesignerRepository>();
+        var executor = new Mock<IPhysicalSchemaExecutor>();
+        var storage = new Mock<IWabFileStorageService>();
+        var addedAttachments = new List<WabRecordAttachment>();
+
+        repo.Setup(r => r.GetTableDetailAsync(table.Id, It.IsAny<CancellationToken>())).ReturnsAsync(table);
+        repo.Setup(r => r.GetDataTypesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(dataTypes);
+        repo.Setup(r => r.AddRecordAttachmentAsync(It.IsAny<WabRecordAttachment>(), It.IsAny<CancellationToken>()))
+            .Callback<WabRecordAttachment, CancellationToken>((a, _) => addedAttachments.Add(a))
+            .Returns(Task.CompletedTask);
+        repo.Setup(r => r.GetAttachmentsByIdsAsync(It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => addedAttachments);
+
+        storage.Setup(s => s.SaveAsync(
+                table.Id, "pending", It.IsAny<string>(), "application/pdf",
+                It.IsAny<Stream>(), It.IsAny<long>(), It.IsAny<string?>(), 25, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Guid _, string _, string fileName, string ct, Stream _, long len, string? _, int _, CancellationToken _) =>
+                Result.Success(new WabStoredFileResult($"s_{fileName}", $"rel/{fileName}", ct, len)));
+
+        executor.Setup(e => e.InsertTableRecordAsync(
+                conn,
+                "public",
+                "it_asset_laptop",
+                It.IsAny<IReadOnlyList<(WabColumnDto Column, string? RawValue)>>(),
+                It.IsAny<IReadOnlyList<string>>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Success<IReadOnlyDictionary<string, string?>>(new Dictionary<string, string?> { ["id"] = "77" }));
+
+        var sut = new WabTableDesignerService(repo.Object, executor.Object, fileStorage: storage.Object);
+
+        await using var ms1 = new MemoryStream([1, 2, 3]);
+        await using var ms2 = new MemoryStream([4, 5, 6, 7]);
+        var uploadRes = await sut.UploadJsonColumnAttachmentsAsync(
+            table.Id,
+            "documents",
+            "User Manual",
+            null,
+            "Hardware guide",
+            null,
+            [
+                new WabUploadFileInput("guide_1.pdf", "application/pdf", 3, ms1),
+                new WabUploadFileInput("guide_2.pdf", "application/pdf", 4, ms2)
+            ],
+            "admin");
+
+        uploadRes.IsSuccess.Should().BeTrue();
+        uploadRes.Value.Should().HaveCount(2);
+        uploadRes.Value.All(x => x.AttachmentType == "user_manual").Should().BeTrue();
+        uploadRes.Value[0].Name.Should().Be("guide_1");
+        uploadRes.Value[0].Description.Should().Be("Hardware guide");
+        addedAttachments.Should().HaveCount(2);
+        addedAttachments[0].RecordKey.Should().Be("pending");
+        addedAttachments[0].DocumentType.Should().Be("user_manual");
+
+        var groupedJson = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, object>
+        {
+            ["user_manual"] = uploadRes.Value
+        });
+
+        var saveRes = await sut.SaveTableRecordAsync(
+            table.Id,
+            new SaveWabTableRecordRequest(new Dictionary<string, string?> { ["documents"] = groupedJson }));
+
+        saveRes.IsSuccess.Should().BeTrue();
+        addedAttachments.All(a => a.RecordKey == "77").Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task SaveDraftAsync_PersistsFullJsonSectionSchema_AndRejectsMalformedJson()
+    {
+        var env = WabSeedCatalog.GetEnvironments().Single(e => e.Code == "DEV");
+        var conn = new WabDatabaseConnection(env.Id, "pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
+        var schema = new WabSchema(conn.Id, "public", "Public", "Assets");
+        typeof(WabSchema).GetProperty(nameof(WabSchema.Connection))!.SetValue(schema, conn);
+        typeof(WabDatabaseConnection).GetProperty(nameof(WabDatabaseConnection.Environment))!.SetValue(conn, env);
+
+        var table = new WabTable(schema.Id, "it_asset_laptop", "Laptop", "Assets");
+        typeof(WabTable).GetProperty(nameof(WabTable.Schema))!.SetValue(table, schema);
+
+        var dataTypes = WabSeedCatalog.GetDataTypes();
+        var repo = new Mock<IWabTableDesignerRepository>();
+        var executor = new Mock<IPhysicalSchemaExecutor>();
+
+        repo.Setup(r => r.GetTableForUpdateAsync(table.Id, It.IsAny<CancellationToken>())).ReturnsAsync(table);
+        repo.Setup(r => r.GetSchemaWithConnectionAsync(schema.Id, It.IsAny<CancellationToken>())).ReturnsAsync(schema);
+        repo.Setup(r => r.TableExistsAsync(schema.Id, "it_asset_laptop", table.Id, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        repo.Setup(r => r.GetDataTypesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(dataTypes);
+        repo.Setup(r => r.ReplaceColumnsAsync(table, It.IsAny<IReadOnlyList<WabColumn>>(), It.IsAny<CancellationToken>()))
+            .Callback<WabTable, IReadOnlyList<WabColumn>, CancellationToken>((t, cols, _) =>
+            {
+                t.Columns.Clear();
+                foreach (var c in cols) t.Columns.Add(c);
+            })
+            .Returns(Task.CompletedTask);
+        repo.Setup(r => r.GetTableDetailAsync(table.Id, It.IsAny<CancellationToken>())).ReturnsAsync(table);
+
+        var sut = new WabTableDesignerService(repo.Object, executor.Object);
+
+        const string schemaJson = """
+        {
+          "formId": "dynamic_submission_form",
+          "allowCustomSections": true,
+          "sections": [
+            {
+              "key": "invoice",
+              "label": "Invoice",
+              "enabled": true,
+              "repeatable": true,
+              "minItems": 0,
+              "maxItems": 10,
+              "addButtonText": "+ Add Invoice",
+              "fields": [
+                { "name": "invoice_number", "label": "Invoice Number", "type": "text", "required": true },
+                { "name": "invoice_files", "label": "Invoice Documents", "type": "file", "multiple": true, "maxFiles": 5, "acceptedTypes": [".pdf", ".png"], "maxSizeMB": 10 }
+              ]
+            }
+          ]
+        }
+        """;
+
+        var validRequest = new SaveWabTableDraftRequest(
+            schema.Id,
+            "it_asset_laptop",
+            "Laptop",
+            "Assets",
+            "Transactional",
+            "Draft",
+            "Laptop assets",
+            AuditEnabled: true,
+            [
+                new SaveWabColumnRequest(null, "id", "ID", null, "BIGINT", null, null, null, true, false, null, false, true, null, "ALWAYS", true, false, true),
+                new SaveWabColumnRequest(null, "documents_json", "Documents", null, "JSONB", null, null, null, false, false, null, true, false, null, "NONE", true, true, true, IsJsonAttachment: true, JsonAttachmentTypes: schemaJson)
+            ]);
+
+        var validResult = await sut.SaveDraftAsync(table.Id, validRequest, "admin");
+        validResult.IsSuccess.Should().BeTrue();
+        var jsonCol = validResult.Value.Columns.Single(c => c.ColumnName == "documents_json");
+        jsonCol.IsJsonAttachment.Should().BeTrue();
+        jsonCol.JsonAttachmentTypes.Should().Be(schemaJson.Trim());
+
+        var badRequest = new SaveWabTableDraftRequest(
+            schema.Id,
+            "it_asset_laptop",
+            "Laptop",
+            "Assets",
+            "Transactional",
+            "Draft",
+            "Laptop assets",
+            AuditEnabled: true,
+            [
+                new SaveWabColumnRequest(null, "id", "ID", null, "BIGINT", null, null, null, true, false, null, false, true, null, "ALWAYS", true, false, true),
+                new SaveWabColumnRequest(null, "documents_json", "Documents", null, "JSONB", null, null, null, false, false, null, true, false, null, "NONE", true, true, true, IsJsonAttachment: true, JsonAttachmentTypes: "{ bad json")
+            ]);
+
+        var badResult = await sut.SaveDraftAsync(table.Id, badRequest, "admin");
+        badResult.IsFailure.Should().BeTrue();
+        badResult.Error.Code.Should().Be("wab.column.invalid_json_schema");
+    }
+
+    [Fact]
+    public async Task UploadJsonColumnAttachmentsAsync_EnforcesSchemaFieldRules_AndReassignsNestedIdsOnSaveAndUpdate()
+    {
+        var env = WabSeedCatalog.GetEnvironments().Single(e => e.Code == "DEV");
+        var conn = new WabDatabaseConnection(env.Id, "pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
+        var schema = new WabSchema(conn.Id, "public", "Public", "Assets");
+        typeof(WabSchema).GetProperty(nameof(WabSchema.Connection))!.SetValue(schema, conn);
+        typeof(WabDatabaseConnection).GetProperty(nameof(WabDatabaseConnection.Environment))!.SetValue(conn, env);
+
+        var dataTypes = WabSeedCatalog.GetDataTypes();
+        var bigint = dataTypes.Single(d => d.TypeName == "BIGINT");
+        var jsonb = dataTypes.Single(d => d.TypeName == "JSONB");
+
+        const string schemaJson = """
+        {
+          "formId": "dynamic_submission_form",
+          "allowCustomSections": true,
+          "sections": [
+            {
+              "key": "invoice",
+              "label": "Invoice",
+              "enabled": true,
+              "repeatable": true,
+              "fields": [
+                { "name": "invoice_number", "label": "Invoice Number", "type": "text", "required": true },
+                { "name": "invoice_files", "label": "Invoice Documents", "type": "file", "multiple": true, "maxFiles": 2, "acceptedTypes": [".pdf", ".png"], "maxSizeMB": 10 }
+              ]
+            },
+            {
+              "key": "screenshot",
+              "label": "Screenshot",
+              "enabled": true,
+              "repeatable": false,
+              "fields": [
+                { "name": "screenshot_files", "label": "Screenshot", "type": "file", "multiple": false, "maxFiles": 1, "acceptedTypes": [".png"], "maxSizeMB": 5 }
+              ]
+            }
+          ]
+        }
+        """;
+
+        var table = new WabTable(schema.Id, "it_asset_laptop", "Laptop", "Assets");
+        table.MarkCreated("admin");
+        typeof(WabTable).GetProperty(nameof(WabTable.Schema))!.SetValue(table, schema);
+        table.Columns.Add(new WabColumn(table.Id, bigint.Id, 1, "id", "ID", isPrimaryKey: true, isNullable: false, identityMode: "ALWAYS", inForm: false));
+        table.Columns.Add(new WabColumn(table.Id, jsonb.Id, 2, "documents", "Documents", isNullable: true, inForm: true, isJsonAttachment: true, jsonAttachmentTypes: schemaJson));
+
+        var repo = new Mock<IWabTableDesignerRepository>();
+        var executor = new Mock<IPhysicalSchemaExecutor>();
+        var storage = new Mock<IWabFileStorageService>();
+        var addedAttachments = new List<WabRecordAttachment>();
+
+        repo.Setup(r => r.GetTableDetailAsync(table.Id, It.IsAny<CancellationToken>())).ReturnsAsync(table);
+        repo.Setup(r => r.GetDataTypesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(dataTypes);
+        repo.Setup(r => r.AddRecordAttachmentAsync(It.IsAny<WabRecordAttachment>(), It.IsAny<CancellationToken>()))
+            .Callback<WabRecordAttachment, CancellationToken>((a, _) => addedAttachments.Add(a))
+            .Returns(Task.CompletedTask);
+        repo.Setup(r => r.GetAttachmentsByIdsAsync(It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IReadOnlyCollection<Guid> ids, CancellationToken _) => addedAttachments.Where(a => ids.Contains(a.Id)).ToList());
+
+        storage.Setup(s => s.SaveAsync(
+                table.Id, "pending", It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<Stream>(), It.IsAny<long>(), It.IsAny<string?>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Guid _, string _, string fileName, string ct, Stream _, long len, string? _, int _, CancellationToken _) =>
+                Result.Success(new WabStoredFileResult($"s_{fileName}", $"rel/{fileName}", ct, len)));
+
+        executor.Setup(e => e.InsertTableRecordAsync(
+                conn,
+                "public",
+                "it_asset_laptop",
+                It.IsAny<IReadOnlyList<(WabColumnDto Column, string? RawValue)>>(),
+                It.IsAny<IReadOnlyList<string>>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Success<IReadOnlyDictionary<string, string?>>(new Dictionary<string, string?> { ["id"] = "88" }));
+
+        executor.Setup(e => e.UpdateTableRecordAsync(
+                conn,
+                "public",
+                "it_asset_laptop",
+                It.Is<WabColumnDto>(c => c.ColumnName == "id"),
+                "88",
+                It.IsAny<IReadOnlyList<(WabColumnDto Column, string? RawValue)>>(),
+                It.IsAny<IReadOnlyList<string>>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Success<IReadOnlyDictionary<string, string?>>(new Dictionary<string, string?> { ["id"] = "88" }));
+
+        var sut = new WabTableDesignerService(repo.Object, executor.Object, fileStorage: storage.Object);
+
+        await using var ms1 = new MemoryStream([1, 2, 3]);
+        await using var ms2 = new MemoryStream([4, 5, 6]);
+        await using var ms3 = new MemoryStream([7, 8, 9]);
+
+        var singleOnlyFail = await sut.UploadJsonColumnAttachmentsAsync(
+            table.Id, "documents", "screenshot", null, null, null,
+            [
+                new WabUploadFileInput("a.png", "image/png", 3, ms1),
+                new WabUploadFileInput("b.png", "image/png", 3, ms2)
+            ],
+            "admin",
+            fieldName: "screenshot_files");
+        singleOnlyFail.IsFailure.Should().BeTrue();
+        singleOnlyFail.Error.Code.Should().Be("wab.upload.single_file_only");
+
+        var maxFilesFail = await sut.UploadJsonColumnAttachmentsAsync(
+            table.Id, "documents", "invoice", null, null, null,
+            [
+                new WabUploadFileInput("i1.pdf", "application/pdf", 3, ms1),
+                new WabUploadFileInput("i2.pdf", "application/pdf", 3, ms2),
+                new WabUploadFileInput("i3.pdf", "application/pdf", 3, ms3)
+            ],
+            "admin",
+            fieldName: "invoice_files");
+        maxFilesFail.IsFailure.Should().BeTrue();
+        maxFilesFail.Error.Code.Should().Be("wab.upload.too_many_files");
+
+        var invoiceUpload = await sut.UploadJsonColumnAttachmentsAsync(
+            table.Id, "documents", "invoice", null, null, null,
+            [
+                new WabUploadFileInput("inv1.pdf", "application/pdf", 3, ms1),
+                new WabUploadFileInput("inv2.png", "image/png", 3, ms2)
+            ],
+            "admin",
+            fieldName: "invoice_files");
+        invoiceUpload.IsSuccess.Should().BeTrue();
+        invoiceUpload.Value.Should().HaveCount(2);
+        storage.Verify(s => s.SaveAsync(
+            table.Id, "pending", "inv1.pdf", "application/pdf",
+            It.IsAny<Stream>(), 3, ".pdf,.png", 10, It.IsAny<CancellationToken>()), Times.Once);
+
+        var nestedSaveJson = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, object>
+        {
+            ["invoice"] = new[]
+            {
+                new Dictionary<string, object>
+                {
+                    ["invoice_number"] = "INV-2026-001",
+                    ["invoice_files"] = invoiceUpload.Value
+                }
+            }
+        });
+
+        var saveRes = await sut.SaveTableRecordAsync(
+            table.Id,
+            new SaveWabTableRecordRequest(new Dictionary<string, string?> { ["documents"] = nestedSaveJson }));
+
+        saveRes.IsSuccess.Should().BeTrue();
+        addedAttachments.Should().HaveCount(2);
+        addedAttachments.All(a => a.RecordKey == "88").Should().BeTrue();
+
+        var shotUpload = await sut.UploadJsonColumnAttachmentsAsync(
+            table.Id, "documents", "screenshot", null, null, null,
+            [new WabUploadFileInput("shot1.png", "image/png", 3, ms3)],
+            "admin",
+            fieldName: "screenshot_files");
+        shotUpload.IsSuccess.Should().BeTrue();
+        storage.Verify(s => s.SaveAsync(
+            table.Id, "pending", "shot1.png", "image/png",
+            It.IsAny<Stream>(), 3, ".png", 5, It.IsAny<CancellationToken>()), Times.Once);
+
+        var nestedUpdateJson = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, object>
+        {
+            ["invoice"] = new[]
+            {
+                new Dictionary<string, object>
+                {
+                    ["invoice_number"] = "INV-2026-001",
+                    ["invoice_files"] = invoiceUpload.Value
+                }
+            },
+            ["screenshot"] = new Dictionary<string, object>
+            {
+                ["screenshot_files"] = shotUpload.Value
+            }
+        });
+
+        var updateRes = await sut.UpdateTableRecordAsync(
+            table.Id,
+            new UpdateWabTableRecordRequest("88", new Dictionary<string, string?> { ["documents"] = nestedUpdateJson }));
+
+        updateRes.IsSuccess.Should().BeTrue();
+        addedAttachments.Should().HaveCount(3);
+        addedAttachments.All(a => a.RecordKey == "88").Should().BeTrue();
     }
 }

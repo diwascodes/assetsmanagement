@@ -110,6 +110,40 @@ public interface IPhysicalSchemaExecutor
         int limit = 50,
         CancellationToken cancellationToken = default) =>
         Task.FromResult(Result.Success(new WabTableRecordsDto(columns, [])));
+
+    Task<Result<WabTableRecordsDto>> GetFilteredTableRecordsAsync(
+        WabDatabaseConnection connection,
+        string schemaName,
+        string tableName,
+        IReadOnlyList<string> columns,
+        WabColumnDto filterColumn,
+        string filterValue,
+        string? orderByColumn = null,
+        int limit = 100,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(Result.Success(new WabTableRecordsDto(columns, [])));
+
+    Task<Result<WabTableRecordsDto>> GetMultiFilteredTableRecordsAsync(
+        WabDatabaseConnection connection,
+        string schemaName,
+        string tableName,
+        IReadOnlyList<string> columns,
+        IReadOnlyList<(WabColumnDto Column, string Value)> filters,
+        string? orderByColumn = null,
+        int limit = 100,
+        CancellationToken cancellationToken = default) =>
+        filters.Count == 1
+            ? GetFilteredTableRecordsAsync(connection, schemaName, tableName, columns, filters[0].Column, filters[0].Value, orderByColumn, limit, cancellationToken)
+            : Task.FromResult(Result.Success(new WabTableRecordsDto(columns, [])));
+
+    Task<Result> DeleteTableRecordAsync(
+        WabDatabaseConnection connection,
+        string schemaName,
+        string tableName,
+        WabColumnDto keyColumn,
+        string rawKeyValue,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(Result.Failure(Error.Validation("wab.not_implemented", "Not implemented.")));
 }
 
 public sealed record WabDefaultConnectionMetadata(
