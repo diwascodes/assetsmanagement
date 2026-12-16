@@ -116,7 +116,7 @@ public static partial class WabPostgreSqlDdlGenerator
             errors.Add("BR-003: Table is missing a Primary Key.");
 
         if (string.IsNullOrWhiteSpace(description) || description.Trim().Length < 5)
-            warnings.Add("FR-TBL-004: Consider adding a clear business description for this table.");
+            warnings.Add("FR-TBL-004: Consider adding a clear description for this table.");
 
         var ddl = BuildDdl(schemaName, connectionName, tableName, description, status, version, activeCols);
         return new WabValidationResultDto(errors.Count == 0, errors, warnings, ddl);

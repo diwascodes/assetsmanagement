@@ -1,4 +1,5 @@
 using Iats.Host.ModuleRegistration;
+using Iats.Host.Services;
 using Iats.Infrastructure.Common.Authorization;
 using Iats.Infrastructure.Common.Caching;
 using Iats.Infrastructure.Common.ErrorHandling;
@@ -7,6 +8,7 @@ using Iats.Infrastructure.Common.Logging;
 using Iats.Infrastructure.Common.Middleware;
 using Iats.Infrastructure.Common.Modules;
 using Iats.Infrastructure.Common.Versioning;
+using Iats.Modules.Identity.Application;
 using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -34,13 +36,14 @@ IModuleRegistrar[] modules =
     new AssetsModuleRegistrar(),
     new IdentityModuleRegistrar(),
     new ReportingModuleRegistrar(),
-    new NotificationsModuleRegistrar(),
     new ConfigurationModuleRegistrar(),
     new WabModuleRegistrar(),
 ];
 
 foreach (var module in modules)
     module.AddModule(builder.Services, builder.Configuration);
+
+builder.Services.AddScoped<IWabMenuDefinitionProvider, WabMenuDefinitionProvider>();
 
 var app = builder.Build();
 

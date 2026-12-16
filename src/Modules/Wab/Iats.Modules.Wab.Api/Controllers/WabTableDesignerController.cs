@@ -13,9 +13,9 @@ public sealed class WabTableDesignerController(IWabTableDesignerService tableSer
 {
     [HttpGet]
     [Authorize(Policy = WabPermissions.Read)]
-    public async Task<IActionResult> GetAll([FromQuery] Guid? schemaId = null, CancellationToken cancellationToken = default)
+    public async Task<IActionResult> GetAll(CancellationToken cancellationToken = default)
     {
-        var tables = await tableService.GetTablesAsync(schemaId, cancellationToken);
+        var tables = await tableService.GetTablesAsync(cancellationToken);
         return Ok(tables);
     }
 

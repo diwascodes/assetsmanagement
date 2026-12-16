@@ -67,7 +67,7 @@ public sealed class NpgsqlPhysicalSchemaExecutor(IConfiguration configuration)
     }
 
     public async Task<Result> ExecuteDdlAsync(
-        WabDatabaseConnection connection,
+        WabDatabaseConnection? connection,
         string ddlSql,
         string? ensureSchemaName = null,
         CancellationToken cancellationToken = default)
@@ -75,12 +75,13 @@ public sealed class NpgsqlPhysicalSchemaExecutor(IConfiguration configuration)
         if (string.IsNullOrWhiteSpace(ddlSql))
             return Result.Failure(Error.Validation("wab.ddl.empty", "DDL SQL cannot be empty."));
 
+        var connLabel = connection?.ConnectionName ?? "Default";
         var connectionString = ResolveConnectionString(connection);
         if (string.IsNullOrWhiteSpace(connectionString))
         {
             return Result.Failure(Error.Validation(
                 "wab.connection.secret_missing",
-                $"Cannot execute physical DDL on '{connection.ConnectionName}': no credential secret is configured for '{connection.PasswordSecretRef ?? "(none)"}'."));
+                $"Cannot execute physical DDL on '{connLabel}': no credential secret is configured for '{connection?.PasswordSecretRef ?? "(none)"}'."));
         }
 
         try
@@ -108,7 +109,7 @@ public sealed class NpgsqlPhysicalSchemaExecutor(IConfiguration configuration)
         {
             return Result.Failure(new Error(
                 "wab.ddl.execution_failed",
-                $"PostgreSQL DDL execution failed on '{connection.ConnectionName}': {ex.Message}"));
+                $"PostgreSQL DDL execution failed on '{connLabel}': {ex.Message}"));
         }
     }
 
@@ -453,7 +454,7 @@ public sealed class NpgsqlPhysicalSchemaExecutor(IConfiguration configuration)
     }
 
     public async Task<IReadOnlyList<string>?> GetExistingTableColumnsAsync(
-        WabDatabaseConnection connection,
+        WabDatabaseConnection? connection,
         string schemaName,
         string tableName,
         CancellationToken cancellationToken = default)
@@ -511,7 +512,7 @@ public sealed class NpgsqlPhysicalSchemaExecutor(IConfiguration configuration)
     }
 
     public async Task<Result<IReadOnlyDictionary<string, string?>>> InsertTableRecordAsync(
-        WabDatabaseConnection connection,
+        WabDatabaseConnection? connection,
         string schemaName,
         string tableName,
         IReadOnlyList<(WabColumnDto Column, string? RawValue)> values,
@@ -529,7 +530,7 @@ public sealed class NpgsqlPhysicalSchemaExecutor(IConfiguration configuration)
         {
             return Result.Failure<IReadOnlyDictionary<string, string?>>(Error.Validation(
                 "wab.connection.secret_missing",
-                $"Cannot insert record on '{connection.ConnectionName}': no credential secret is configured."));
+                $"Cannot insert record on '{connection?.ConnectionName ?? "Default"}': no credential secret is configured."));
         }
 
         var quotedSchema = WabPostgreSqlDdlGenerator.QuoteIdent(schemaName);
@@ -599,7 +600,7 @@ public sealed class NpgsqlPhysicalSchemaExecutor(IConfiguration configuration)
     }
 
     public async Task<Result<IReadOnlyDictionary<string, string?>>> UpdateTableRecordAsync(
-        WabDatabaseConnection connection,
+        WabDatabaseConnection? connection,
         string schemaName,
         string tableName,
         WabColumnDto keyColumn,
@@ -625,7 +626,7 @@ public sealed class NpgsqlPhysicalSchemaExecutor(IConfiguration configuration)
         {
             return Result.Failure<IReadOnlyDictionary<string, string?>>(Error.Validation(
                 "wab.connection.secret_missing",
-                $"Cannot update record on '{connection.ConnectionName}': no credential secret is configured."));
+                $"Cannot update record on '{connection?.ConnectionName ?? "Default"}': no credential secret is configured."));
         }
 
         if (!TryCreateTypedParameter("@pk", keyColumn, rawKeyValue, out var pkParam, out var pkConvErr))
@@ -705,7 +706,7 @@ public sealed class NpgsqlPhysicalSchemaExecutor(IConfiguration configuration)
     }
 
     public Task<Result<WabTableRecordsDto>> GetTableRecordsAsync(
-        WabDatabaseConnection connection,
+        WabDatabaseConnection? connection,
         string schemaName,
         string tableName,
         IReadOnlyList<string> columns,
@@ -722,8 +723,49 @@ public sealed class NpgsqlPhysicalSchemaExecutor(IConfiguration configuration)
             limit,
             cancellationToken);
 
+    public async Task<Result<long>> GetTableRecordCountAsync(
+        WabDatabaseConnection? connection,
+        string schemaName,
+        string tableName,
+        CancellationToken cancellationToken = default)
+    {
+        if (!WabIdentifierRules.IsValidSchemaName(schemaName, out var schemaErr))
+            return Result.Failure<long>(Error.Validation("wab.schema.invalid_name", schemaErr!));
+
+        if (!WabIdentifierRules.IsValidIdentifier(tableName, "Table name", out var tblErr))
+            return Result.Failure<long>(Error.Validation("wab.table.invalid_name", tblErr!));
+
+        var connectionString = ResolveConnectionString(connection);
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            return Result.Failure<long>(Error.Validation(
+                "wab.connection.secret_missing",
+                $"Cannot count records on '{connection?.ConnectionName ?? "Default"}': no credential secret is configured."));
+        }
+
+        var quotedSchema = WabPostgreSqlDdlGenerator.QuoteIdent(schemaName);
+        var quotedTable = WabPostgreSqlDdlGenerator.QuoteIdent(tableName);
+        var sql = $"SELECT COUNT(*)::bigint FROM {quotedSchema}.{quotedTable};";
+
+        try
+        {
+            await using var conn = new NpgsqlConnection(connectionString);
+            await conn.OpenAsync(cancellationToken);
+            await using var cmd = new NpgsqlCommand(sql, conn);
+            var scalar = await cmd.ExecuteScalarAsync(cancellationToken);
+            var count = scalar is null or DBNull ? 0L : Convert.ToInt64(scalar, CultureInfo.InvariantCulture);
+            return Result.Success(count);
+        }
+        catch (Exception ex)
+        {
+            return Result.Failure<long>(new Error(
+                "wab.record.count_failed",
+                $"Could not count records in '{schemaName}.{tableName}': {ex.Message}"));
+        }
+    }
+
     public Task<Result<WabTableRecordsDto>> GetFilteredTableRecordsAsync(
-        WabDatabaseConnection connection,
+        WabDatabaseConnection? connection,
         string schemaName,
         string tableName,
         IReadOnlyList<string> columns,
@@ -743,7 +785,7 @@ public sealed class NpgsqlPhysicalSchemaExecutor(IConfiguration configuration)
             cancellationToken);
 
     public Task<Result<WabTableRecordsDto>> GetMultiFilteredTableRecordsAsync(
-        WabDatabaseConnection connection,
+        WabDatabaseConnection? connection,
         string schemaName,
         string tableName,
         IReadOnlyList<string> columns,
@@ -762,7 +804,7 @@ public sealed class NpgsqlPhysicalSchemaExecutor(IConfiguration configuration)
             cancellationToken);
 
     public async Task<Result> DeleteTableRecordAsync(
-        WabDatabaseConnection connection,
+        WabDatabaseConnection? connection,
         string schemaName,
         string tableName,
         WabColumnDto keyColumn,
@@ -783,7 +825,7 @@ public sealed class NpgsqlPhysicalSchemaExecutor(IConfiguration configuration)
         {
             return Result.Failure(Error.Validation(
                 "wab.connection.secret_missing",
-                $"Cannot delete record on '{connection.ConnectionName}': no credential secret is configured."));
+                $"Cannot delete record on '{connection?.ConnectionName ?? "Default"}': no credential secret is configured."));
         }
 
         if (!TryCreateTypedParameter("@pk", keyColumn, rawKeyValue, out var pkParam, out var pkConvErr))
@@ -820,7 +862,7 @@ public sealed class NpgsqlPhysicalSchemaExecutor(IConfiguration configuration)
     }
 
     private async Task<Result<WabTableRecordsDto>> QueryTableRecordsCoreAsync(
-        WabDatabaseConnection connection,
+        WabDatabaseConnection? connection,
         string schemaName,
         string tableName,
         IReadOnlyList<string> columns,
@@ -847,7 +889,7 @@ public sealed class NpgsqlPhysicalSchemaExecutor(IConfiguration configuration)
         {
             return Result.Failure<WabTableRecordsDto>(Error.Validation(
                 "wab.connection.secret_missing",
-                $"Cannot query records on '{connection.ConnectionName}': no credential secret is configured."));
+                $"Cannot query records on '{connection?.ConnectionName ?? "Default"}': no credential secret is configured."));
         }
 
         var filterParams = new List<NpgsqlParameter>(filters.Count);
@@ -1098,8 +1140,11 @@ public sealed class NpgsqlPhysicalSchemaExecutor(IConfiguration configuration)
         }
     }
 
-    private string? ResolveConnectionString(WabDatabaseConnection connection)
+    private string? ResolveConnectionString(WabDatabaseConnection? connection)
     {
+        if (connection is null)
+            return configuration.GetConnectionString("Default");
+
         if (string.Equals(connection.PasswordSecretRef, DefaultSecretRef, StringComparison.OrdinalIgnoreCase))
         {
             var baseConnStr = configuration.GetConnectionString("Default");

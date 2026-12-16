@@ -1,4 +1,5 @@
 using System.Text;
+using Iats.Infrastructure.Common.Authorization;
 using Iats.Modules.Wab.Api.Models;
 using Iats.Modules.Wab.Application;
 using Iats.SharedKernel;
@@ -9,34 +10,22 @@ using Microsoft.AspNetCore.Mvc;
 namespace Iats.Modules.Wab.Api.Controllers;
 
 [Route("Wab/Designer")]
-[Authorize(Policy = WabPermissions.Read)]
+[Authorize]
 public sealed class WabTableDesignerUiController(
     IWabTableDesignerService tableService,
-    IWabSchemaService schemaService,
-    IWabMetadataCatalogService catalogService) : Controller
+    IWabMetadataCatalogService catalogService,
+    IPermissionSetupState? permissionSetupState = null) : Controller
 {
     [HttpGet("")]
     public async Task<IActionResult> Index(
         [FromQuery] Guid? tableId = null,
-        [FromQuery] Guid? schemaId = null,
         [FromQuery] string? tab = null,
         [FromQuery] string? category = null,
         CancellationToken cancellationToken = default)
     {
-        var schemas = (await schemaService.GetSchemasAsync(cancellationToken))
-            .Where(s => !s.IsSystem)
-            .ToList();
-
-        if (!schemas.Any(s => string.Equals(s.SchemaName, "public", StringComparison.OrdinalIgnoreCase)))
-        {
-            var ensuredPublic = await schemaService.EnsurePublicSchemaAsync(User?.Identity?.Name, cancellationToken);
-            if (ensuredPublic is { IsSuccess: true })
-                schemas.Insert(0, ensuredPublic.Value);
-        }
-
-        var tables = await tableService.GetTablesAsync(schemaId, cancellationToken);
-        if (tables.Count == 0 && schemaId.HasValue)
-            tables = await tableService.GetTablesAsync(null, cancellationToken);
+        if (!await WabTablePermissionHelper.HasTableDesignerPermissionAsync(User, permissionSetupState, PermissionAction.View, cancellationToken))
+            return Forbid();
+        var tables = await tableService.GetTablesAsync(cancellationToken);
 
         Guid? selectedId = null;
         string activeCategory;
@@ -80,7 +69,6 @@ public sealed class WabTableDesignerUiController(
         if (activeTable is not null)
             activeCategory = activeTable.IsLookup ? "lookup" : "main";
 
-        var connections = await schemaService.GetConnectionsAsync(cancellationToken) ?? [];
         var dataTypes = await catalogService.GetDataTypesAsync(activeOnly: true, cancellationToken);
         var referenceTables = await tableService.GetReferenceTableOptionsAsync(activeTable?.Id, cancellationToken);
 
@@ -89,18 +77,18 @@ public sealed class WabTableDesignerUiController(
         return View("Index", new WabTableDesignerIndexViewModel(
             tables,
             activeTable,
-            schemas,
             dataTypes,
             referenceTables,
             activeTab,
-            schemaId,
-            connections,
             activeCategory));
     }
 
     [HttpGet("{tableId:guid}/Detail")]
     public async Task<IActionResult> GetTableDetail(Guid tableId, CancellationToken cancellationToken)
     {
+        if (!await WabTablePermissionHelper.HasTableDesignerPermissionAsync(User, permissionSetupState, PermissionAction.View, cancellationToken))
+            return Forbid();
+
         var activeTable = await tableService.GetTableDetailAsync(tableId, cancellationToken);
         if (activeTable is null)
             return NotFound(new { error = "Table definition was not found." });
@@ -111,11 +99,13 @@ public sealed class WabTableDesignerUiController(
 
     [HttpPost("CreateTable")]
     [ValidateAntiForgeryToken]
-    [Authorize(Policy = WabPermissions.DesignTables)]
     public async Task<IActionResult> CreateTable(
         [FromBody] CreateWabTableRequest request,
         CancellationToken cancellationToken)
     {
+        if (!await WabTablePermissionHelper.HasTableDesignerPermissionAsync(User, permissionSetupState, PermissionAction.Add, cancellationToken))
+            return Forbid();
+
         var result = await tableService.CreateDraftTableAsync(request, User.Identity?.Name, cancellationToken);
         if (result.IsFailure)
             return MapJsonError(result.Error);
@@ -126,12 +116,14 @@ public sealed class WabTableDesignerUiController(
 
     [HttpPost("{tableId:guid}/Save")]
     [ValidateAntiForgeryToken]
-    [Authorize(Policy = WabPermissions.DesignTables)]
     public async Task<IActionResult> SaveDraft(
         Guid tableId,
         [FromBody] SaveWabTableDraftRequest request,
         CancellationToken cancellationToken)
     {
+        if (!await WabTablePermissionHelper.HasTableDesignerPermissionAsync(User, permissionSetupState, PermissionAction.Edit, cancellationToken))
+            return Forbid();
+
         var result = await tableService.SaveDraftAsync(tableId, request, User.Identity?.Name, cancellationToken);
         if (result.IsFailure)
             return MapJsonError(result.Error);
@@ -141,12 +133,14 @@ public sealed class WabTableDesignerUiController(
 
     [HttpPost("{tableId:guid}/Execute")]
     [ValidateAntiForgeryToken]
-    [Authorize(Policy = WabPermissions.ExecuteDdl)]
     public async Task<IActionResult> ExecuteDdl(
         Guid tableId,
         [FromBody] ExecuteWabTableDdlRequest? request,
         CancellationToken cancellationToken)
     {
+        if (!await WabTablePermissionHelper.HasTableDesignerPermissionAsync(User, permissionSetupState, PermissionAction.Edit, cancellationToken))
+            return Forbid();
+
         var result = await tableService.ExecuteCreateTableDdlAsync(
             tableId,
             request?.ManualSql,
@@ -163,6 +157,9 @@ public sealed class WabTableDesignerUiController(
     [HttpGet("{tableId:guid}/ExportSql")]
     public async Task<IActionResult> ExportSql(Guid tableId, CancellationToken cancellationToken)
     {
+        if (!await WabTablePermissionHelper.HasTableDesignerPermissionAsync(User, permissionSetupState, PermissionAction.View, cancellationToken))
+            return Forbid();
+
         var detail = await tableService.GetTableDetailAsync(tableId, cancellationToken);
         if (detail is null)
             return NotFound();
@@ -180,6 +177,9 @@ public sealed class WabTableDesignerUiController(
         [FromQuery] Guid? tableId = null,
         CancellationToken cancellationToken = default)
     {
+        if (!await WabTablePermissionHelper.HasTableDesignerPermissionAsync(User, permissionSetupState, PermissionAction.View, cancellationToken))
+            return Forbid();
+
         var rows = await tableService.GetReferenceSampleRowsAsync(schemaName, tableName, columnName, tableId, cancellationToken);
         return Ok(rows);
     }
@@ -192,6 +192,9 @@ public sealed class WabTableDesignerUiController(
         [FromQuery] Guid? tableId = null,
         CancellationToken cancellationToken = default)
     {
+        if (!await WabTablePermissionHelper.HasTableDesignerPermissionAsync(User, permissionSetupState, PermissionAction.View, cancellationToken))
+            return Forbid();
+
         var candidates = await tableService.GetCascadeFilterCandidatesAsync(
             targetSchema,
             targetTable,
@@ -204,30 +207,37 @@ public sealed class WabTableDesignerUiController(
     [HttpGet("{tableId:guid}/ChildSectionCandidates")]
     public async Task<IActionResult> ChildSectionCandidates(Guid tableId, CancellationToken cancellationToken)
     {
+        if (!await WabTablePermissionHelper.HasTableDesignerPermissionAsync(User, permissionSetupState, PermissionAction.View, cancellationToken))
+            return Forbid();
+
         var candidates = await tableService.GetChildSectionCandidatesAsync(tableId, cancellationToken);
         return Ok(candidates);
     }
 
     [HttpPost("{tableId:guid}/ChildSections")]
     [ValidateAntiForgeryToken]
-    [Authorize(Policy = WabPermissions.DesignTables)]
     public async Task<IActionResult> SaveChildSection(
         Guid tableId,
         [FromBody] SaveWabChildSectionRequest request,
         CancellationToken cancellationToken)
     {
+        if (!await WabTablePermissionHelper.HasTableDesignerPermissionAsync(User, permissionSetupState, PermissionAction.Edit, cancellationToken))
+            return Forbid();
+
         var result = await tableService.SaveChildSectionAsync(tableId, request, User?.Identity?.Name, cancellationToken);
         return result.IsFailure ? MapJsonError(result.Error) : Ok(result.Value);
     }
 
     [HttpDelete("{tableId:guid}/ChildSections/{sectionId:guid}")]
     [ValidateAntiForgeryToken]
-    [Authorize(Policy = WabPermissions.DesignTables)]
     public async Task<IActionResult> DeleteChildSection(
         Guid tableId,
         Guid sectionId,
         CancellationToken cancellationToken)
     {
+        if (!await WabTablePermissionHelper.HasTableDesignerPermissionAsync(User, permissionSetupState, PermissionAction.Delete, cancellationToken))
+            return Forbid();
+
         var result = await tableService.DeleteChildSectionAsync(tableId, sectionId, cancellationToken);
         return result.IsFailure ? MapJsonError(result.Error) : Ok(new { deleted = true });
     }

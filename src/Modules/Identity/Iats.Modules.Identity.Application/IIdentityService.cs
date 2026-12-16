@@ -14,4 +14,10 @@ public interface IIdentityService
     Task<Result<RoleDto>> CreateRoleAsync(string roleName, CancellationToken cancellationToken = default);
     Task<Result<RoleDto>> UpdateRoleAsync(Guid id, string roleName, CancellationToken cancellationToken = default);
     Task<Result> DeleteRoleAsync(Guid id, CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<UserWithRolesDto>> GetUsersWithRolesAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<UserWithRolesDto>>([]);
+
+    Task<Result> UpdateUserRolesAsync(Guid userId, IReadOnlyCollection<string> roleNames, CancellationToken cancellationToken = default) =>
+        Task.FromResult(Result.Failure(Error.Validation("Users.NotImplemented", "Not implemented.")));
 }

@@ -48,7 +48,9 @@ public static class WabAssetCategories
 /// </summary>
 public sealed class WabTable : AggregateRoot
 {
-    public Guid SchemaId { get; private set; }
+    public const string DefaultSchemaName = "public";
+
+    public Guid? ConnectionId { get; private set; }
     public string TableName { get; private set; } = string.Empty;
     public string DisplayName { get; private set; } = string.Empty;
     public string ApplicationModule { get; private set; } = string.Empty;
@@ -63,14 +65,14 @@ public sealed class WabTable : AggregateRoot
     public string? CreatedBy { get; private set; }
     public string? UpdatedBy { get; private set; }
 
-    public WabSchema Schema { get; private set; } = null!;
+    public string SchemaName => DefaultSchemaName;
+    public WabDatabaseConnection? Connection { get; private set; }
     public ICollection<WabColumn> Columns { get; private set; } = [];
     public ICollection<WabChildSection> ChildSections { get; private set; } = [];
 
     private WabTable() { }
 
     public WabTable(
-        Guid schemaId,
         string tableName,
         string displayName,
         string applicationModule,
@@ -82,10 +84,9 @@ public sealed class WabTable : AggregateRoot
         bool isActive = true,
         string? createdBy = null,
         bool isLookup = false,
-        string? assetCategory = null)
+        string? assetCategory = null,
+        Guid? connectionId = null)
     {
-        if (schemaId == Guid.Empty)
-            throw new ArgumentException("SchemaId cannot be empty.", nameof(schemaId));
         if (string.IsNullOrWhiteSpace(tableName))
             throw new ArgumentException("Table name cannot be empty.", nameof(tableName));
 
@@ -93,7 +94,7 @@ public sealed class WabTable : AggregateRoot
         if (normalizedTable.Length > 63)
             throw new ArgumentException("PostgreSQL table name cannot exceed 63 characters.", nameof(tableName));
 
-        SchemaId = schemaId;
+        ConnectionId = connectionId.HasValue && connectionId.Value != Guid.Empty ? connectionId.Value : null;
         TableName = normalizedTable;
         UpdateMetadata(displayName, applicationModule, tableType, description, auditEnabled, status, version, isActive, createdBy, isLookup, assetCategory);
         CreatedBy = string.IsNullOrWhiteSpace(createdBy) ? null : createdBy.Trim();
@@ -147,10 +148,8 @@ public sealed class WabTable : AggregateRoot
         UpdatedAt = DateTimeOffset.UtcNow;
     }
 
-    public void RenameAndMoveSchema(Guid schemaId, string tableName, string? updatedBy = null)
+    public void Rename(string tableName, string? updatedBy = null)
     {
-        if (schemaId == Guid.Empty)
-            throw new ArgumentException("SchemaId cannot be empty.", nameof(schemaId));
         if (string.IsNullOrWhiteSpace(tableName))
             throw new ArgumentException("Table name cannot be empty.", nameof(tableName));
 
@@ -158,10 +157,14 @@ public sealed class WabTable : AggregateRoot
         if (normalizedTable.Length > 63)
             throw new ArgumentException("PostgreSQL table name cannot exceed 63 characters.", nameof(tableName));
 
-        SchemaId = schemaId;
         TableName = normalizedTable;
         UpdatedBy = string.IsNullOrWhiteSpace(updatedBy) ? null : updatedBy.Trim();
         UpdatedAt = DateTimeOffset.UtcNow;
+    }
+
+    public void SetConnection(Guid? connectionId)
+    {
+        ConnectionId = connectionId.HasValue && connectionId.Value != Guid.Empty ? connectionId.Value : null;
     }
 
     public void MarkCreated(string? updatedBy = null)

@@ -12,16 +12,16 @@ public sealed class WabTableConfiguration : IEntityTypeConfiguration<WabTable>
         builder.HasKey(t => t.Id).HasName("pk_wab_table_master");
 
         builder.Ignore(t => t.DomainEvents);
+        builder.Ignore(t => t.SchemaName);
 
         builder.Property(t => t.Id)
             .HasColumnName("id")
             .HasColumnType("uuid")
             .HasDefaultValueSql("gen_random_uuid()");
 
-        builder.Property(t => t.SchemaId)
-            .HasColumnName("schema_id")
-            .HasColumnType("uuid")
-            .IsRequired();
+        builder.Property(t => t.ConnectionId)
+            .HasColumnName("connection_id")
+            .HasColumnType("uuid");
 
         builder.Property(t => t.TableName)
             .HasColumnName("table_name")
@@ -110,13 +110,13 @@ public sealed class WabTableConfiguration : IEntityTypeConfiguration<WabTable>
             .HasColumnType("character varying(100)")
             .HasMaxLength(100);
 
-        builder.HasOne(t => t.Schema)
-            .WithMany(s => s.Tables)
-            .HasForeignKey(t => t.SchemaId)
-            .HasConstraintName("fk_wab_table_master_schema_id")
-            .OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne(t => t.Connection)
+            .WithMany(c => c.Tables)
+            .HasForeignKey(t => t.ConnectionId)
+            .HasConstraintName("fk_wab_table_master_connection_id")
+            .OnDelete(DeleteBehavior.SetNull);
 
-        builder.HasIndex(t => new { t.SchemaId, t.TableName }, "uq_wab_table_master_schema_table").IsUnique();
+        builder.HasIndex(t => t.TableName, "uq_wab_table_master_table_name").IsUnique();
         builder.HasIndex(t => t.Status, "ix_wab_table_master_status");
     }
 }

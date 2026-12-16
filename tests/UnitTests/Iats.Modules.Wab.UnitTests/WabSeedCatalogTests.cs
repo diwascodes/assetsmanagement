@@ -6,21 +6,6 @@ namespace Iats.Modules.Wab.UnitTests;
 public class WabSeedCatalogTests
 {
     [Fact]
-    public void GetEnvironments_ReturnsFourStandardEnvironments()
-    {
-        var envs = WabSeedCatalog.GetEnvironments();
-
-        envs.Should().HaveCount(4);
-        envs.Select(e => e.Code).Should().ContainInOrder("DEV", "QA", "UAT", "PROD");
-
-        var prod = envs.Single(e => e.Code == "PROD");
-        prod.IsProduction.Should().BeTrue();
-        prod.RequiresApproval.Should().BeTrue();
-
-        envs.Where(e => e.Code != "PROD").Should().OnlyContain(e => !e.IsProduction && !e.RequiresApproval);
-    }
-
-    [Fact]
     public void GetDataTypes_ReturnsTwentyTwoSupportedPostgreSqlTypesWithRules()
     {
         var dataTypes = WabSeedCatalog.GetDataTypes();

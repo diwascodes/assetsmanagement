@@ -77,14 +77,10 @@ public class WabTableDesignerTests
     [Fact]
     public async Task ExecuteCreateTableDdlAsync_ExecutesDdlAndMarksTableCreated()
     {
-        var env = WabSeedCatalog.GetEnvironments().Single(e => e.Code == "DEV");
-        var conn = new WabDatabaseConnection(env.Id, "pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
-        var schema = new WabSchema(conn.Id, "app_sales", "Sales", "Sales App");
-        typeof(WabSchema).GetProperty(nameof(WabSchema.Connection))!.SetValue(schema, conn);
-        typeof(WabDatabaseConnection).GetProperty(nameof(WabDatabaseConnection.Environment))!.SetValue(conn, env);
+        var conn = new WabDatabaseConnection("pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
 
-        var table = new WabTable(schema.Id, "customers", "Customers", "Sales App", description: "Customer master");
-        typeof(WabTable).GetProperty(nameof(WabTable.Schema))!.SetValue(table, schema);
+        var table = new WabTable("customers", "Customers", "Sales App", description: "Customer master", connectionId: conn.Id);
+        typeof(WabTable).GetProperty(nameof(WabTable.Connection))!.SetValue(table, conn);
 
         var dataTypes = WabSeedCatalog.GetDataTypes();
         var bigint = dataTypes.Single(d => d.TypeName == "BIGINT");
@@ -95,7 +91,7 @@ public class WabTableDesignerTests
 
         repo.Setup(r => r.GetTableForUpdateAsync(table.Id, It.IsAny<CancellationToken>())).ReturnsAsync(table);
         repo.Setup(r => r.GetDataTypesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(dataTypes);
-        executor.Setup(e => e.ExecuteDdlAsync(conn, It.IsAny<string>(), "app_sales", It.IsAny<CancellationToken>()))
+        executor.Setup(e => e.ExecuteDdlAsync(conn, It.IsAny<string>(), "public", It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.Success());
 
         var sut = new WabTableDesignerService(repo.Object, executor.Object);
@@ -112,43 +108,38 @@ public class WabTableDesignerTests
     public async Task WabTableDesignerUiController_Index_PopulatesViewModelWithReferenceTables()
     {
         var tableService = new Mock<IWabTableDesignerService>();
-        var schemaService = new Mock<IWabSchemaService>();
         var catalogService = new Mock<IWabMetadataCatalogService>();
 
         var refTables = new List<WabReferenceTableOptionDto>
         {
-            new(Guid.NewGuid(), "app_sales", "customers", "Customers", "app_sales.customers",
+            new(Guid.NewGuid(), "public", "customers", "Customers", "public.customers",
                 [new WabReferenceColumnOptionDto("customer_id", "UUID", true, true)])
         };
 
-        tableService.Setup(s => s.GetTablesAsync(null, It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        tableService.Setup(s => s.GetTablesAsync(It.IsAny<CancellationToken>())).ReturnsAsync([]);
         tableService.Setup(s => s.GetReferenceTableOptionsAsync(null, It.IsAny<CancellationToken>())).ReturnsAsync(refTables);
-        schemaService.Setup(s => s.GetSchemasAsync(It.IsAny<CancellationToken>())).ReturnsAsync([]);
         catalogService.Setup(s => s.GetDataTypesAsync(true, It.IsAny<CancellationToken>())).ReturnsAsync([]);
 
-        var controller = new WabTableDesignerUiController(tableService.Object, schemaService.Object, catalogService.Object);
+        var controller = new WabTableDesignerUiController(tableService.Object, catalogService.Object);
 
         var actionResult = await controller.Index();
 
         var view = actionResult.Should().BeOfType<ViewResult>().Subject;
         view.ViewName.Should().Be("Index");
         var model = view.Model.Should().BeOfType<WabTableDesignerIndexViewModel>().Subject;
-        model.ReferenceTables.Should().ContainSingle(r => r.QualifiedName == "app_sales.customers");
+        model.ReferenceTables.Should().ContainSingle(r => r.QualifiedName == "public.customers");
     }
 
     [Fact]
     public async Task GetReferenceTableOptionsAsync_MergesWabAndCrossSchemaPhysicalTables()
     {
-        var env = WabSeedCatalog.GetEnvironments().Single(e => e.Code == "DEV");
-        var conn = new WabDatabaseConnection(env.Id, "pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
-        var salesSchema = new WabSchema(conn.Id, "app_sales", "Sales", "Sales App");
-        typeof(WabSchema).GetProperty(nameof(WabSchema.Connection))!.SetValue(salesSchema, conn);
+        var conn = new WabDatabaseConnection("pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
 
-        var activeTable = new WabTable(salesSchema.Id, "sales_orders", "Sales Orders", "Sales App");
-        typeof(WabTable).GetProperty(nameof(WabTable.Schema))!.SetValue(activeTable, salesSchema);
+        var activeTable = new WabTable("sales_orders", "Sales Orders", "Sales App", connectionId: conn.Id);
+        typeof(WabTable).GetProperty(nameof(WabTable.Connection))!.SetValue(activeTable, conn);
 
-        var wabCustomerTable = new WabTable(salesSchema.Id, "customers", "Customers", "Sales App");
-        typeof(WabTable).GetProperty(nameof(WabTable.Schema))!.SetValue(wabCustomerTable, salesSchema);
+        var wabCustomerTable = new WabTable("customers", "Customers", "Sales App", connectionId: conn.Id);
+        typeof(WabTable).GetProperty(nameof(WabTable.Connection))!.SetValue(wabCustomerTable, conn);
         var uuidType = WabSeedCatalog.GetDataTypes().Single(d => d.TypeName == "UUID");
         var pkCol = new WabColumn(wabCustomerTable.Id, uuidType.Id, 1, "id", "ID", isPrimaryKey: true, isNullable: false);
         typeof(WabColumn).GetProperty(nameof(WabColumn.DataType))!.SetValue(pkCol, uuidType);
@@ -157,14 +148,14 @@ public class WabTableDesignerTests
         var repo = new Mock<IWabTableDesignerRepository>();
         var executor = new Mock<IPhysicalSchemaExecutor>();
 
-        repo.Setup(r => r.GetTablesAsync(null, It.IsAny<CancellationToken>()))
+        repo.Setup(r => r.GetTablesAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync([activeTable, wabCustomerTable]);
 
         executor.Setup(e => e.GetPhysicalReferenceTablesAsync(conn, It.IsAny<CancellationToken>()))
             .ReturnsAsync([
-                new WabReferenceTableOptionDto(Guid.Empty, "app_sales", "sales_orders", "DB table (app_sales)", "app_sales.sales_orders",
+                new WabReferenceTableOptionDto(Guid.Empty, "public", "sales_orders", "DB table (public)", "public.sales_orders",
                     [new WabReferenceColumnOptionDto("id", "BIGINT", true, false)]),
-                new WabReferenceTableOptionDto(Guid.Empty, "app_sales", "customers", "DB table (app_sales)", "app_sales.customers",
+                new WabReferenceTableOptionDto(Guid.Empty, "public", "customers", "DB table (public)", "public.customers",
                     [new WabReferenceColumnOptionDto("id", "UUID", true, false)]),
                 new WabReferenceTableOptionDto(Guid.Empty, "assets", "assets", "DB table (assets)", "assets.assets",
                     [new WabReferenceColumnOptionDto("id", "UUID", true, false)])
@@ -175,22 +166,18 @@ public class WabTableDesignerTests
         var options = await sut.GetReferenceTableOptionsAsync(activeTable.Id);
 
         options.Should().HaveCount(2);
-        options.Should().ContainSingle(o => o.QualifiedName == "app_sales.customers" && o.DisplayName == "Customers");
+        options.Should().ContainSingle(o => o.QualifiedName == "public.customers" && o.DisplayName == "Customers");
         options.Should().ContainSingle(o => o.QualifiedName == "assets.assets" && o.SchemaName == "assets");
-        options.Should().NotContain(o => o.QualifiedName == "app_sales.sales_orders");
+        options.Should().NotContain(o => o.QualifiedName == "public.sales_orders");
     }
 
     [Fact]
     public async Task ExecuteCreateTableDdlAsync_WhenTableAlreadyExistsInPostgreSql_ExecutesAlterAddColumn()
     {
-        var env = WabSeedCatalog.GetEnvironments().Single(e => e.Code == "DEV");
-        var conn = new WabDatabaseConnection(env.Id, "pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
-        var schema = new WabSchema(conn.Id, "app_assets", "Assets", "Assets App");
-        typeof(WabSchema).GetProperty(nameof(WabSchema.Connection))!.SetValue(schema, conn);
-        typeof(WabDatabaseConnection).GetProperty(nameof(WabDatabaseConnection.Environment))!.SetValue(conn, env);
+        var conn = new WabDatabaseConnection("pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
 
-        var table = new WabTable(schema.Id, "tbl_laptop", "Laptop", "Assets App", description: "Laptop inventory");
-        typeof(WabTable).GetProperty(nameof(WabTable.Schema))!.SetValue(table, schema);
+        var table = new WabTable("tbl_laptop", "Laptop", "Assets App", description: "Laptop inventory", connectionId: conn.Id);
+        typeof(WabTable).GetProperty(nameof(WabTable.Connection))!.SetValue(table, conn);
 
         var dataTypes = WabSeedCatalog.GetDataTypes();
         var bigint = dataTypes.Single(d => d.TypeName == "BIGINT");
@@ -203,12 +190,12 @@ public class WabTableDesignerTests
 
         repo.Setup(r => r.GetTableForUpdateAsync(table.Id, It.IsAny<CancellationToken>())).ReturnsAsync(table);
         repo.Setup(r => r.GetDataTypesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(dataTypes);
-        executor.Setup(e => e.GetExistingTableColumnsAsync(conn, "app_assets", "tbl_laptop", It.IsAny<CancellationToken>()))
+        executor.Setup(e => e.GetExistingTableColumnsAsync(conn, "public", "tbl_laptop", It.IsAny<CancellationToken>()))
             .ReturnsAsync(["id"]);
         executor.Setup(e => e.ExecuteDdlAsync(
                 conn,
-                It.Is<string>(sql => sql.Contains("ALTER TABLE app_assets.tbl_laptop ADD COLUMN IF NOT EXISTS asset_id UUID REFERENCES assets.assets(id)")),
-                "app_assets",
+                It.Is<string>(sql => sql.Contains("ALTER TABLE public.tbl_laptop ADD COLUMN IF NOT EXISTS asset_id UUID REFERENCES assets.assets(id)")),
+                "public",
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.Success());
 
@@ -218,22 +205,18 @@ public class WabTableDesignerTests
 
         result.IsSuccess.Should().BeTrue();
         result.Value.Message.Should().Contain("added 1 new column(s)");
-        result.Value.ExecutedDdl.Should().Contain("ALTER TABLE app_assets.tbl_laptop ADD COLUMN IF NOT EXISTS asset_id");
-        executor.Verify(e => e.ExecuteDdlAsync(conn, It.IsAny<string>(), "app_assets", It.IsAny<CancellationToken>()), Times.Once);
+        result.Value.ExecutedDdl.Should().Contain("ALTER TABLE public.tbl_laptop ADD COLUMN IF NOT EXISTS asset_id");
+        executor.Verify(e => e.ExecuteDdlAsync(conn, It.IsAny<string>(), "public", It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
     public async Task SaveTableRecordAsync_ValidatesAndInsertsIntoCreatedTable()
     {
-        var env = WabSeedCatalog.GetEnvironments().Single(e => e.Code == "DEV");
-        var conn = new WabDatabaseConnection(env.Id, "pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
-        var schema = new WabSchema(conn.Id, "app_assets", "Assets", "Assets App");
-        typeof(WabSchema).GetProperty(nameof(WabSchema.Connection))!.SetValue(schema, conn);
-        typeof(WabDatabaseConnection).GetProperty(nameof(WabDatabaseConnection.Environment))!.SetValue(conn, env);
+        var conn = new WabDatabaseConnection("pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
 
-        var table = new WabTable(schema.Id, "tbl_laptop", "Laptop", "Assets App");
+        var table = new WabTable("tbl_laptop", "Laptop", "Assets App", connectionId: conn.Id);
         table.MarkCreated("admin");
-        typeof(WabTable).GetProperty(nameof(WabTable.Schema))!.SetValue(table, schema);
+        typeof(WabTable).GetProperty(nameof(WabTable.Connection))!.SetValue(table, conn);
 
         var dataTypes = WabSeedCatalog.GetDataTypes();
         var bigint = dataTypes.Single(d => d.TypeName == "BIGINT");
@@ -247,7 +230,7 @@ public class WabTableDesignerTests
         repo.Setup(r => r.GetDataTypesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(dataTypes);
         executor.Setup(e => e.InsertTableRecordAsync(
                 conn,
-                "app_assets",
+                "public",
                 "tbl_laptop",
                 It.Is<IReadOnlyList<(WabColumnDto Column, string? RawValue)>>(v => v.Count == 1 && v[0].Column.ColumnName == "serial_no" && v[0].RawValue == "SN-001"),
                 It.IsAny<IReadOnlyList<string>>(),
@@ -272,14 +255,14 @@ public class WabTableDesignerTests
         var createdId = Guid.NewGuid();
         var draftId = Guid.NewGuid();
 
-        tableService.Setup(s => s.GetTablesAsync(null, It.IsAny<CancellationToken>()))
+        tableService.Setup(s => s.GetTablesAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync([
-                new WabTableSummaryDto(draftId, Guid.NewGuid(), "app_assets", "pg_core_dev", "DEV", "draft_tbl", "Draft", "Assets", "Transactional", "Draft", "v1.0", 1, DateTimeOffset.UtcNow),
-                new WabTableSummaryDto(createdId, Guid.NewGuid(), "app_assets", "pg_core_dev", "DEV", "tbl_laptop", "Laptop", "Assets", "Transactional", "Created", "v1.0", 2, DateTimeOffset.UtcNow)
+                new WabTableSummaryDto(draftId, "public", "pg_core_dev", "draft_tbl", "Draft", "Assets", "Transactional", "Draft", "v1.0", 1, DateTimeOffset.UtcNow),
+                new WabTableSummaryDto(createdId, "public", "pg_core_dev", "tbl_laptop", "Laptop", "Assets", "Transactional", "Created", "v1.0", 2, DateTimeOffset.UtcNow)
             ]);
 
         var detail = new WabTableDetailDto(
-            createdId, Guid.NewGuid(), "app_assets", Guid.NewGuid(), "pg_core_dev", "DEV",
+            createdId, "public", Guid.NewGuid(), "pg_core_dev",
             "tbl_laptop", "Laptop", "Assets", "Transactional", null, true, "Created", "v1.0", true, DateTimeOffset.UtcNow,
             [
                 new WabColumnDto(Guid.NewGuid(), Guid.NewGuid(), "BIGINT", 1, "id", "ID", null, null, null, null, true, false, null, false, true, null, "ALWAYS", true, false, true),
@@ -305,13 +288,9 @@ public class WabTableDesignerTests
     }
 
     [Fact]
-    public async Task CreateDraftTableAsync_DefaultsApplicationModuleFromSchemaAndTableTypeToTransactional()
+    public async Task CreateDraftTableAsync_DefaultsApplicationModuleToGeneralAndTableTypeToTransactional()
     {
-        var env = WabSeedCatalog.GetEnvironments().Single(e => e.Code == "DEV");
-        var conn = new WabDatabaseConnection(env.Id, "pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
-        var schema = new WabSchema(conn.Id, "app_sales", "Sales", "Sales Module");
-        typeof(WabSchema).GetProperty(nameof(WabSchema.Connection))!.SetValue(schema, conn);
-        typeof(WabDatabaseConnection).GetProperty(nameof(WabDatabaseConnection.Environment))!.SetValue(conn, env);
+        var conn = new WabDatabaseConnection("pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
 
         var dataTypes = WabSeedCatalog.GetDataTypes();
         WabTable? captured = null;
@@ -319,13 +298,13 @@ public class WabTableDesignerTests
         var repo = new Mock<IWabTableDesignerRepository>();
         var executor = new Mock<IPhysicalSchemaExecutor>();
 
-        repo.Setup(r => r.GetSchemaWithConnectionAsync(schema.Id, It.IsAny<CancellationToken>())).ReturnsAsync(schema);
-        repo.Setup(r => r.TableExistsAsync(schema.Id, "sales_orders", null, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        repo.Setup(r => r.GetDefaultConnectionAsync(It.IsAny<CancellationToken>())).ReturnsAsync(conn);
+        repo.Setup(r => r.TableExistsAsync("sales_orders", null, It.IsAny<CancellationToken>())).ReturnsAsync(false);
         repo.Setup(r => r.GetDataTypesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(dataTypes);
         repo.Setup(r => r.AddTableAsync(It.IsAny<WabTable>(), It.IsAny<CancellationToken>()))
             .Callback<WabTable, CancellationToken>((t, _) =>
             {
-                typeof(WabTable).GetProperty(nameof(WabTable.Schema))!.SetValue(t, schema);
+                typeof(WabTable).GetProperty(nameof(WabTable.Connection))!.SetValue(t, conn);
                 captured = t;
             })
             .Returns(Task.CompletedTask);
@@ -335,30 +314,28 @@ public class WabTableDesignerTests
         var sut = new WabTableDesignerService(repo.Object, executor.Object);
 
         var result = await sut.CreateDraftTableAsync(new CreateWabTableRequest(
-            schema.Id,
             "sales_orders",
             "Sales Orders",
             Description: "Customer orders"));
 
         result.IsSuccess.Should().BeTrue();
-        result.Value.ApplicationModule.Should().Be("Sales Module");
+        result.Value.ApplicationModule.Should().Be("General");
         result.Value.TableType.Should().Be("Transactional");
         result.Value.Description.Should().Be("Customer orders");
+        result.Value.SchemaName.Should().Be("public");
     }
 
     [Fact]
     public async Task WabTableDesignerUiController_Index_MapsGeneralTabToCombinedColumnsTab()
     {
         var tableService = new Mock<IWabTableDesignerService>();
-        var schemaService = new Mock<IWabSchemaService>();
         var catalogService = new Mock<IWabMetadataCatalogService>();
 
-        tableService.Setup(s => s.GetTablesAsync(null, It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        tableService.Setup(s => s.GetTablesAsync(It.IsAny<CancellationToken>())).ReturnsAsync([]);
         tableService.Setup(s => s.GetReferenceTableOptionsAsync(null, It.IsAny<CancellationToken>())).ReturnsAsync([]);
-        schemaService.Setup(s => s.GetSchemasAsync(It.IsAny<CancellationToken>())).ReturnsAsync([]);
         catalogService.Setup(s => s.GetDataTypesAsync(true, It.IsAny<CancellationToken>())).ReturnsAsync([]);
 
-        var controller = new WabTableDesignerUiController(tableService.Object, schemaService.Object, catalogService.Object);
+        var controller = new WabTableDesignerUiController(tableService.Object, catalogService.Object);
 
         var actionResult = await controller.Index(tab: "general");
 
@@ -371,19 +348,18 @@ public class WabTableDesignerTests
     public async Task WabTableDesignerUiController_GetTableDetail_ReturnsOkOrNotFound()
     {
         var tableService = new Mock<IWabTableDesignerService>();
-        var schemaService = new Mock<IWabSchemaService>();
         var catalogService = new Mock<IWabMetadataCatalogService>();
         var tableId = Guid.NewGuid();
 
         var detail = new WabTableDetailDto(
-            tableId, Guid.NewGuid(), "app_assets", Guid.NewGuid(), "pg_core_dev", "DEV",
+            tableId, "public", Guid.NewGuid(), "pg_core_dev",
             "tbl_laptop", "Laptop", "Assets", "Transactional", null, true, "Draft", "v1.0", true, DateTimeOffset.UtcNow,
             [], new WabValidationResultDto(false, [], [], ""));
 
         tableService.Setup(s => s.GetTableDetailAsync(tableId, It.IsAny<CancellationToken>())).ReturnsAsync(detail);
         tableService.Setup(s => s.GetReferenceTableOptionsAsync(tableId, It.IsAny<CancellationToken>())).ReturnsAsync([]);
 
-        var controller = new WabTableDesignerUiController(tableService.Object, schemaService.Object, catalogService.Object);
+        var controller = new WabTableDesignerUiController(tableService.Object, catalogService.Object);
 
         var okResult = await controller.GetTableDetail(tableId, CancellationToken.None);
         okResult.Should().BeOfType<OkObjectResult>();
@@ -395,22 +371,17 @@ public class WabTableDesignerTests
     [Fact]
     public async Task SaveDraftAsync_PersistsDisplayNameAndFilteringSortingEncryptionFlags()
     {
-        var env = WabSeedCatalog.GetEnvironments().Single(e => e.Code == "DEV");
-        var conn = new WabDatabaseConnection(env.Id, "pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
-        var schema = new WabSchema(conn.Id, "app_assets", "Assets", "Assets App");
-        typeof(WabSchema).GetProperty(nameof(WabSchema.Connection))!.SetValue(schema, conn);
-        typeof(WabDatabaseConnection).GetProperty(nameof(WabDatabaseConnection.Environment))!.SetValue(conn, env);
+        var conn = new WabDatabaseConnection("pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
 
-        var table = new WabTable(schema.Id, "tbl_laptop", "Laptop", "Assets App");
-        typeof(WabTable).GetProperty(nameof(WabTable.Schema))!.SetValue(table, schema);
+        var table = new WabTable("tbl_laptop", "Laptop", "Assets App", connectionId: conn.Id);
+        typeof(WabTable).GetProperty(nameof(WabTable.Connection))!.SetValue(table, conn);
 
         var dataTypes = WabSeedCatalog.GetDataTypes();
         var repo = new Mock<IWabTableDesignerRepository>();
         var executor = new Mock<IPhysicalSchemaExecutor>();
 
         repo.Setup(r => r.GetTableForUpdateAsync(table.Id, It.IsAny<CancellationToken>())).ReturnsAsync(table);
-        repo.Setup(r => r.GetSchemaWithConnectionAsync(schema.Id, It.IsAny<CancellationToken>())).ReturnsAsync(schema);
-        repo.Setup(r => r.TableExistsAsync(schema.Id, "tbl_laptop", table.Id, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        repo.Setup(r => r.TableExistsAsync("tbl_laptop", table.Id, It.IsAny<CancellationToken>())).ReturnsAsync(false);
         repo.Setup(r => r.GetDataTypesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(dataTypes);
         repo.Setup(r => r.ReplaceColumnsAsync(table, It.IsAny<IReadOnlyList<WabColumn>>(), It.IsAny<CancellationToken>()))
             .Callback<WabTable, IReadOnlyList<WabColumn>, CancellationToken>((t, cols, _) =>
@@ -424,7 +395,6 @@ public class WabTableDesignerTests
         var sut = new WabTableDesignerService(repo.Object, executor.Object);
 
         var request = new SaveWabTableDraftRequest(
-            schema.Id,
             "tbl_laptop",
             "Laptop",
             "Assets App",
@@ -454,13 +424,9 @@ public class WabTableDesignerTests
     }
 
     [Fact]
-    public async Task CreateDraftTableAsync_WithNullSchemaId_ResolvesPublicSchemaAndPersistsIsLookup()
+    public async Task CreateDraftTableAsync_UsesPublicSchemaAndPersistsIsLookup()
     {
-        var env = WabSeedCatalog.GetEnvironments().Single(e => e.Code == "DEV");
-        var conn = new WabDatabaseConnection(env.Id, "pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
-        var publicSchema = new WabSchema(conn.Id, "public", "Public", "General");
-        typeof(WabSchema).GetProperty(nameof(WabSchema.Connection))!.SetValue(publicSchema, conn);
-        typeof(WabDatabaseConnection).GetProperty(nameof(WabDatabaseConnection.Environment))!.SetValue(conn, env);
+        var conn = new WabDatabaseConnection("pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
 
         var dataTypes = WabSeedCatalog.GetDataTypes();
         WabTable? captured = null;
@@ -468,13 +434,13 @@ public class WabTableDesignerTests
         var repo = new Mock<IWabTableDesignerRepository>();
         var executor = new Mock<IPhysicalSchemaExecutor>();
 
-        repo.Setup(r => r.GetSchemaByNameWithConnectionAsync("public", It.IsAny<CancellationToken>())).ReturnsAsync(publicSchema);
-        repo.Setup(r => r.TableExistsAsync(publicSchema.Id, "asset_statuses", null, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        repo.Setup(r => r.GetDefaultConnectionAsync(It.IsAny<CancellationToken>())).ReturnsAsync(conn);
+        repo.Setup(r => r.TableExistsAsync("asset_statuses", null, It.IsAny<CancellationToken>())).ReturnsAsync(false);
         repo.Setup(r => r.GetDataTypesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(dataTypes);
         repo.Setup(r => r.AddTableAsync(It.IsAny<WabTable>(), It.IsAny<CancellationToken>()))
             .Callback<WabTable, CancellationToken>((t, _) =>
             {
-                typeof(WabTable).GetProperty(nameof(WabTable.Schema))!.SetValue(t, publicSchema);
+                typeof(WabTable).GetProperty(nameof(WabTable.Connection))!.SetValue(t, conn);
                 captured = t;
             })
             .Returns(Task.CompletedTask);
@@ -484,7 +450,6 @@ public class WabTableDesignerTests
         var sut = new WabTableDesignerService(repo.Object, executor.Object);
 
         var result = await sut.CreateDraftTableAsync(new CreateWabTableRequest(
-            SchemaId: null,
             TableName: "asset_statuses",
             DisplayName: "Asset Statuses",
             IsLookup: true));
@@ -497,15 +462,11 @@ public class WabTableDesignerTests
     [Fact]
     public async Task UpdateTableRecordAsync_ValidatesAndUpdatesExistingRow()
     {
-        var env = WabSeedCatalog.GetEnvironments().Single(e => e.Code == "DEV");
-        var conn = new WabDatabaseConnection(env.Id, "pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
-        var schema = new WabSchema(conn.Id, "public", "Public", "General");
-        typeof(WabSchema).GetProperty(nameof(WabSchema.Connection))!.SetValue(schema, conn);
-        typeof(WabDatabaseConnection).GetProperty(nameof(WabDatabaseConnection.Environment))!.SetValue(conn, env);
+        var conn = new WabDatabaseConnection("pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
 
-        var table = new WabTable(schema.Id, "asset_statuses", "Asset Statuses", "General", isLookup: true);
+        var table = new WabTable("asset_statuses", "Asset Statuses", "General", isLookup: true, connectionId: conn.Id);
         table.MarkCreated("admin");
-        typeof(WabTable).GetProperty(nameof(WabTable.Schema))!.SetValue(table, schema);
+        typeof(WabTable).GetProperty(nameof(WabTable.Connection))!.SetValue(table, conn);
 
         var dataTypes = WabSeedCatalog.GetDataTypes();
         var bigint = dataTypes.Single(d => d.TypeName == "BIGINT");
@@ -546,15 +507,15 @@ public class WabTableDesignerTests
         var mainCreatedId = Guid.NewGuid();
         var lookupDraftId = Guid.NewGuid();
 
-        tableService.Setup(s => s.GetTablesAsync(null, It.IsAny<CancellationToken>()))
+        tableService.Setup(s => s.GetTablesAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync([
-                new WabTableSummaryDto(mainCreatedId, Guid.NewGuid(), "public", "pg_core_dev", "DEV", "assets", "Assets", "General", "Transactional", "Created", "v1.0", 2, DateTimeOffset.UtcNow, IsLookup: false),
-                new WabTableSummaryDto(lookupDraftId, Guid.NewGuid(), "public", "pg_core_dev", "DEV", "draft_lkp", "Draft Lookup", "General", "Reference", "Draft", "v1.0", 2, DateTimeOffset.UtcNow, IsLookup: true),
-                new WabTableSummaryDto(lookupCreatedId, Guid.NewGuid(), "public", "pg_core_dev", "DEV", "asset_statuses", "Asset Statuses", "General", "Reference", "Created", "v1.0", 2, DateTimeOffset.UtcNow, IsLookup: true)
+                new WabTableSummaryDto(mainCreatedId, "public", "pg_core_dev", "assets", "Assets", "General", "Transactional", "Created", "v1.0", 2, DateTimeOffset.UtcNow, IsLookup: false),
+                new WabTableSummaryDto(lookupDraftId, "public", "pg_core_dev", "draft_lkp", "Draft Lookup", "General", "Reference", "Draft", "v1.0", 2, DateTimeOffset.UtcNow, IsLookup: true),
+                new WabTableSummaryDto(lookupCreatedId, "public", "pg_core_dev", "asset_statuses", "Asset Statuses", "General", "Reference", "Created", "v1.0", 2, DateTimeOffset.UtcNow, IsLookup: true)
             ]);
 
         var detail = new WabTableDetailDto(
-            lookupCreatedId, Guid.NewGuid(), "public", Guid.NewGuid(), "pg_core_dev", "DEV",
+            lookupCreatedId, "public", Guid.NewGuid(), "pg_core_dev",
             "asset_statuses", "Asset Statuses", "General", "Reference", null, true, "Created", "v1.0", true, DateTimeOffset.UtcNow,
             [
                 new WabColumnDto(Guid.NewGuid(), Guid.NewGuid(), "BIGINT", 1, "id", "ID", null, null, null, null, true, false, null, false, true, null, "ALWAYS", true, false, true),
@@ -583,22 +544,17 @@ public class WabTableDesignerTests
     [Fact]
     public async Task SaveDraftAsync_PersistsCascadeChain_AndRejectsCyclesOrUnknownParent()
     {
-        var env = WabSeedCatalog.GetEnvironments().Single(e => e.Code == "DEV");
-        var conn = new WabDatabaseConnection(env.Id, "pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
-        var schema = new WabSchema(conn.Id, "public", "Public", "Assets");
-        typeof(WabSchema).GetProperty(nameof(WabSchema.Connection))!.SetValue(schema, conn);
-        typeof(WabDatabaseConnection).GetProperty(nameof(WabDatabaseConnection.Environment))!.SetValue(conn, env);
+        var conn = new WabDatabaseConnection("pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
 
-        var table = new WabTable(schema.Id, "it_asset_laptop", "IT Asset Laptop", "Assets");
-        typeof(WabTable).GetProperty(nameof(WabTable.Schema))!.SetValue(table, schema);
+        var table = new WabTable("it_asset_laptop", "IT Asset Laptop", "Assets", connectionId: conn.Id);
+        typeof(WabTable).GetProperty(nameof(WabTable.Connection))!.SetValue(table, conn);
 
         var dataTypes = WabSeedCatalog.GetDataTypes();
         var repo = new Mock<IWabTableDesignerRepository>();
         var executor = new Mock<IPhysicalSchemaExecutor>();
 
         repo.Setup(r => r.GetTableForUpdateAsync(table.Id, It.IsAny<CancellationToken>())).ReturnsAsync(table);
-        repo.Setup(r => r.GetSchemaWithConnectionAsync(schema.Id, It.IsAny<CancellationToken>())).ReturnsAsync(schema);
-        repo.Setup(r => r.TableExistsAsync(schema.Id, "it_asset_laptop", table.Id, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        repo.Setup(r => r.TableExistsAsync("it_asset_laptop", table.Id, It.IsAny<CancellationToken>())).ReturnsAsync(false);
         repo.Setup(r => r.GetDataTypesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(dataTypes);
         repo.Setup(r => r.ReplaceColumnsAsync(table, It.IsAny<IReadOnlyList<WabColumn>>(), It.IsAny<CancellationToken>()))
             .Callback<WabTable, IReadOnlyList<WabColumn>, CancellationToken>((t, cols, _) =>
@@ -612,7 +568,6 @@ public class WabTableDesignerTests
         var sut = new WabTableDesignerService(repo.Object, executor.Object);
 
         var validRequest = new SaveWabTableDraftRequest(
-            schema.Id,
             "it_asset_laptop",
             "IT Asset Laptop",
             "Assets",
@@ -664,13 +619,10 @@ public class WabTableDesignerTests
     [Fact]
     public async Task GetFormCascadeLookupRowsAsync_FiltersByParentValueAndReturnsEmptyWhenParentMissing()
     {
-        var env = WabSeedCatalog.GetEnvironments().Single(e => e.Code == "DEV");
-        var conn = new WabDatabaseConnection(env.Id, "pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
-        var schema = new WabSchema(conn.Id, "public", "Public", "Assets");
-        typeof(WabSchema).GetProperty(nameof(WabSchema.Connection))!.SetValue(schema, conn);
+        var conn = new WabDatabaseConnection("pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
 
-        var table = new WabTable(schema.Id, "it_asset_laptop", "IT Asset Laptop", "Assets");
-        typeof(WabTable).GetProperty(nameof(WabTable.Schema))!.SetValue(table, schema);
+        var table = new WabTable("it_asset_laptop", "IT Asset Laptop", "Assets", connectionId: conn.Id);
+        typeof(WabTable).GetProperty(nameof(WabTable.Connection))!.SetValue(table, conn);
 
         var dataTypes = WabSeedCatalog.GetDataTypes();
         var intType = dataTypes.Single(d => d.TypeName == "INTEGER");
@@ -681,7 +633,7 @@ public class WabTableDesignerTests
 
         var repo = new Mock<IWabTableDesignerRepository>();
         var executor = new Mock<IPhysicalSchemaExecutor>();
-        repo.Setup(r => r.GetTableDetailAsync(table.Id, It.IsAny<CancellationToken>())).ReturnsAsync(table);
+        repo.Setup(r => r.GetTableWithColumnsAsync(table.Id, It.IsAny<CancellationToken>())).ReturnsAsync(table);
         executor.Setup(e => e.GetFilteredReferenceRowsAsync(
                 "public", "asset_building", "id", "location_id", "5", 200, conn, It.IsAny<CancellationToken>()))
             .ReturnsAsync([new WabReferenceSampleRowDto("12", "HQ Building A (12)")]);
@@ -696,17 +648,31 @@ public class WabTableDesignerTests
     }
 
     [Fact]
+    public async Task GetFormCascadeLookupRowsAsync_WhenClientCancels_ReturnsEmptyGracefully()
+    {
+        var tableId = Guid.NewGuid();
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        var repo = new Mock<IWabTableDesignerRepository>();
+        var executor = new Mock<IPhysicalSchemaExecutor>();
+        repo.Setup(r => r.GetTableWithColumnsAsync(tableId, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new OperationCanceledException(cts.Token));
+
+        var sut = new WabTableDesignerService(repo.Object, executor.Object);
+
+        var rows = await sut.GetFormCascadeLookupRowsAsync(tableId, "building_id", "5", cts.Token);
+        rows.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task SaveTableRecordAsync_RejectsMismatchedCascadeParentChildValues()
     {
-        var env = WabSeedCatalog.GetEnvironments().Single(e => e.Code == "DEV");
-        var conn = new WabDatabaseConnection(env.Id, "pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
-        var schema = new WabSchema(conn.Id, "public", "Public", "Assets");
-        typeof(WabSchema).GetProperty(nameof(WabSchema.Connection))!.SetValue(schema, conn);
-        typeof(WabDatabaseConnection).GetProperty(nameof(WabDatabaseConnection.Environment))!.SetValue(conn, env);
+        var conn = new WabDatabaseConnection("pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
 
-        var table = new WabTable(schema.Id, "it_asset_laptop", "IT Asset Laptop", "Assets");
+        var table = new WabTable("it_asset_laptop", "IT Asset Laptop", "Assets", connectionId: conn.Id);
         table.MarkCreated("admin");
-        typeof(WabTable).GetProperty(nameof(WabTable.Schema))!.SetValue(table, schema);
+        typeof(WabTable).GetProperty(nameof(WabTable.Connection))!.SetValue(table, conn);
 
         var dataTypes = WabSeedCatalog.GetDataTypes();
         var bigint = dataTypes.Single(d => d.TypeName == "BIGINT");
@@ -744,13 +710,13 @@ public class WabTableDesignerTests
         var tableService = new Mock<IWabTableDesignerService>();
         var createdId = Guid.NewGuid();
 
-        tableService.Setup(s => s.GetTablesAsync(null, It.IsAny<CancellationToken>()))
+        tableService.Setup(s => s.GetTablesAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync([
-                new WabTableSummaryDto(createdId, Guid.NewGuid(), "public", "pg_core_dev", "DEV", "it_asset_laptop", "IT Asset Laptop", "Assets", "Transactional", "Created", "v1.0", 3, DateTimeOffset.UtcNow)
+                new WabTableSummaryDto(createdId, "public", "pg_core_dev", "it_asset_laptop", "IT Asset Laptop", "Assets", "Transactional", "Created", "v1.0", 3, DateTimeOffset.UtcNow)
             ]);
 
         var detail = new WabTableDetailDto(
-            createdId, Guid.NewGuid(), "public", Guid.NewGuid(), "pg_core_dev", "DEV",
+            createdId, "public", Guid.NewGuid(), "pg_core_dev",
             "it_asset_laptop", "IT Asset Laptop", "Assets", "Transactional", null, true, "Created", "v1.0", true, DateTimeOffset.UtcNow,
             [
                 new WabColumnDto(Guid.NewGuid(), Guid.NewGuid(), "BIGINT", 1, "id", "ID", null, null, null, null, true, false, null, false, true, null, "ALWAYS", true, false, true),
@@ -783,18 +749,15 @@ public class WabTableDesignerTests
     [Fact]
     public async Task GetCascadeFilterCandidatesAsync_SuggestsMatchingForeignKeyColumn()
     {
-        var env = WabSeedCatalog.GetEnvironments().Single(e => e.Code == "DEV");
-        var conn = new WabDatabaseConnection(env.Id, "pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
-        var schema = new WabSchema(conn.Id, "public", "Public", "Assets");
-        typeof(WabSchema).GetProperty(nameof(WabSchema.Connection))!.SetValue(schema, conn);
+        var conn = new WabDatabaseConnection("pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
 
-        var table = new WabTable(schema.Id, "it_asset_laptop", "IT Asset Laptop", "Assets");
-        typeof(WabTable).GetProperty(nameof(WabTable.Schema))!.SetValue(table, schema);
+        var table = new WabTable("it_asset_laptop", "IT Asset Laptop", "Assets", connectionId: conn.Id);
+        typeof(WabTable).GetProperty(nameof(WabTable.Connection))!.SetValue(table, conn);
 
         var repo = new Mock<IWabTableDesignerRepository>();
         var executor = new Mock<IPhysicalSchemaExecutor>();
         repo.Setup(r => r.GetTableDetailAsync(table.Id, It.IsAny<CancellationToken>())).ReturnsAsync(table);
-        repo.Setup(r => r.GetTablesAsync(null, It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        repo.Setup(r => r.GetTablesAsync(It.IsAny<CancellationToken>())).ReturnsAsync([]);
         executor.Setup(e => e.GetExistingTableColumnsAsync(conn, "public", "asset_building", It.IsAny<CancellationToken>()))
             .ReturnsAsync(["id", "name", "location_id"]);
         executor.Setup(e => e.GetPhysicalForeignKeyLinksAsync("public", "asset_building", conn, It.IsAny<CancellationToken>()))
@@ -816,21 +779,17 @@ public class WabTableDesignerTests
     [Fact]
     public async Task SaveChildSectionAsync_ValidatesParentChildFk_AndPersistsSupportsUploadFlag()
     {
-        var env = WabSeedCatalog.GetEnvironments().Single(e => e.Code == "DEV");
-        var conn = new WabDatabaseConnection(env.Id, "pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
-        var schema = new WabSchema(conn.Id, "public", "Public", "Assets");
-        typeof(WabSchema).GetProperty(nameof(WabSchema.Connection))!.SetValue(schema, conn);
-        typeof(WabDatabaseConnection).GetProperty(nameof(WabDatabaseConnection.Environment))!.SetValue(conn, env);
+        var conn = new WabDatabaseConnection("pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
 
         var dataTypes = WabSeedCatalog.GetDataTypes();
         var bigint = dataTypes.Single(d => d.TypeName == "BIGINT");
 
-        var parentTable = new WabTable(schema.Id, "it_asset_laptop", "Laptop", "Assets");
-        typeof(WabTable).GetProperty(nameof(WabTable.Schema))!.SetValue(parentTable, schema);
+        var parentTable = new WabTable("it_asset_laptop", "Laptop", "Assets", connectionId: conn.Id);
+        typeof(WabTable).GetProperty(nameof(WabTable.Connection))!.SetValue(parentTable, conn);
         parentTable.Columns.Add(new WabColumn(parentTable.Id, bigint.Id, 1, "id", "ID", isPrimaryKey: true, isNullable: false, identityMode: "ALWAYS"));
 
-        var childTable = new WabTable(schema.Id, "it_asset_manual", "Manuals", "Assets");
-        typeof(WabTable).GetProperty(nameof(WabTable.Schema))!.SetValue(childTable, schema);
+        var childTable = new WabTable("it_asset_manual", "Manuals", "Assets", connectionId: conn.Id);
+        typeof(WabTable).GetProperty(nameof(WabTable.Connection))!.SetValue(childTable, conn);
         childTable.Columns.Add(new WabColumn(childTable.Id, bigint.Id, 1, "id", "ID", isPrimaryKey: true, isNullable: false, identityMode: "ALWAYS"));
         childTable.Columns.Add(new WabColumn(childTable.Id, bigint.Id, 2, "asset_id", "Asset", isForeignKey: true, fkReference: "public.it_asset_laptop(id) ON DELETE CASCADE"));
 
@@ -864,21 +823,17 @@ public class WabTableDesignerTests
     [Fact]
     public async Task UploadChildAttachmentsAsync_SupportsMultipleFiles_AndAutoCreatesChildRowsWhenChildKeyIsNull()
     {
-        var env = WabSeedCatalog.GetEnvironments().Single(e => e.Code == "DEV");
-        var conn = new WabDatabaseConnection(env.Id, "pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
-        var schema = new WabSchema(conn.Id, "public", "Public", "Assets");
-        typeof(WabSchema).GetProperty(nameof(WabSchema.Connection))!.SetValue(schema, conn);
-        typeof(WabDatabaseConnection).GetProperty(nameof(WabDatabaseConnection.Environment))!.SetValue(conn, env);
+        var conn = new WabDatabaseConnection("pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
 
         var dataTypes = WabSeedCatalog.GetDataTypes();
         var bigint = dataTypes.Single(d => d.TypeName == "BIGINT");
         var varchar = dataTypes.Single(d => d.TypeName == "VARCHAR");
 
-        var parentTable = new WabTable(schema.Id, "it_asset_laptop", "Laptop", "Assets");
+        var parentTable = new WabTable("it_asset_laptop", "Laptop", "Assets", connectionId: conn.Id);
         parentTable.MarkCreated("admin");
-        var childTable = new WabTable(schema.Id, "it_asset_manual", "Manuals", "Assets");
+        var childTable = new WabTable("it_asset_manual", "Manuals", "Assets", connectionId: conn.Id);
         childTable.MarkCreated("admin");
-        typeof(WabTable).GetProperty(nameof(WabTable.Schema))!.SetValue(childTable, schema);
+        typeof(WabTable).GetProperty(nameof(WabTable.Connection))!.SetValue(childTable, conn);
         childTable.Columns.Add(new WabColumn(childTable.Id, bigint.Id, 1, "id", "ID", isPrimaryKey: true, isNullable: false, identityMode: "ALWAYS", inForm: false));
         childTable.Columns.Add(new WabColumn(childTable.Id, bigint.Id, 2, "asset_id", "Asset", isForeignKey: true, fkReference: "public.it_asset_laptop(id)", isNullable: false, inForm: true));
         childTable.Columns.Add(new WabColumn(childTable.Id, varchar.Id, 3, "title", "Title", length: 100, isNullable: false, inForm: true));
@@ -1022,22 +977,18 @@ public class WabTableDesignerTests
     [Fact]
     public async Task SaveChildSectionAsync_AllowsMultipleSectionsForSameChildTable_WhenFilterDiffers()
     {
-        var env = WabSeedCatalog.GetEnvironments().Single(e => e.Code == "DEV");
-        var conn = new WabDatabaseConnection(env.Id, "pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
-        var schema = new WabSchema(conn.Id, "public", "Public", "Assets");
-        typeof(WabSchema).GetProperty(nameof(WabSchema.Connection))!.SetValue(schema, conn);
-        typeof(WabDatabaseConnection).GetProperty(nameof(WabDatabaseConnection.Environment))!.SetValue(conn, env);
+        var conn = new WabDatabaseConnection("pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
 
         var dataTypes = WabSeedCatalog.GetDataTypes();
         var bigint = dataTypes.Single(d => d.TypeName == "BIGINT");
         var varchar = dataTypes.Single(d => d.TypeName == "VARCHAR");
 
-        var parentTable = new WabTable(schema.Id, "it_asset_laptop", "Laptop", "Assets");
-        typeof(WabTable).GetProperty(nameof(WabTable.Schema))!.SetValue(parentTable, schema);
+        var parentTable = new WabTable("it_asset_laptop", "Laptop", "Assets", connectionId: conn.Id);
+        typeof(WabTable).GetProperty(nameof(WabTable.Connection))!.SetValue(parentTable, conn);
         parentTable.Columns.Add(new WabColumn(parentTable.Id, bigint.Id, 1, "id", "ID", isPrimaryKey: true, isNullable: false, identityMode: "ALWAYS"));
 
-        var childTable = new WabTable(schema.Id, "asset_document", "Asset Document", "Assets");
-        typeof(WabTable).GetProperty(nameof(WabTable.Schema))!.SetValue(childTable, schema);
+        var childTable = new WabTable("asset_document", "Asset Document", "Assets", connectionId: conn.Id);
+        typeof(WabTable).GetProperty(nameof(WabTable.Connection))!.SetValue(childTable, conn);
         childTable.Columns.Add(new WabColumn(childTable.Id, bigint.Id, 1, "id", "ID", isPrimaryKey: true, isNullable: false, identityMode: "ALWAYS"));
         childTable.Columns.Add(new WabColumn(childTable.Id, bigint.Id, 2, "asset_id", "Asset", isForeignKey: true, fkReference: "public.it_asset_laptop(id) ON DELETE CASCADE"));
         childTable.Columns.Add(new WabColumn(childTable.Id, varchar.Id, 3, "document_type", "Document Type", length: 50));
@@ -1075,21 +1026,17 @@ public class WabTableDesignerTests
     [Fact]
     public async Task UploadChildAttachmentsAsync_AutoTagsFilterColumnAndAttachmentMetadata()
     {
-        var env = WabSeedCatalog.GetEnvironments().Single(e => e.Code == "DEV");
-        var conn = new WabDatabaseConnection(env.Id, "pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
-        var schema = new WabSchema(conn.Id, "public", "Public", "Assets");
-        typeof(WabSchema).GetProperty(nameof(WabSchema.Connection))!.SetValue(schema, conn);
-        typeof(WabDatabaseConnection).GetProperty(nameof(WabDatabaseConnection.Environment))!.SetValue(conn, env);
+        var conn = new WabDatabaseConnection("pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
 
         var dataTypes = WabSeedCatalog.GetDataTypes();
         var bigint = dataTypes.Single(d => d.TypeName == "BIGINT");
         var varchar = dataTypes.Single(d => d.TypeName == "VARCHAR");
 
-        var parentTable = new WabTable(schema.Id, "it_asset_laptop", "Laptop", "Assets");
+        var parentTable = new WabTable("it_asset_laptop", "Laptop", "Assets", connectionId: conn.Id);
         parentTable.MarkCreated("admin");
-        var childTable = new WabTable(schema.Id, "asset_document", "Asset Document", "Assets");
+        var childTable = new WabTable("asset_document", "Asset Document", "Assets", connectionId: conn.Id);
         childTable.MarkCreated("admin");
-        typeof(WabTable).GetProperty(nameof(WabTable.Schema))!.SetValue(childTable, schema);
+        typeof(WabTable).GetProperty(nameof(WabTable.Connection))!.SetValue(childTable, conn);
         childTable.Columns.Add(new WabColumn(childTable.Id, bigint.Id, 1, "id", "ID", isPrimaryKey: true, isNullable: false, identityMode: "ALWAYS", inForm: false));
         childTable.Columns.Add(new WabColumn(childTable.Id, bigint.Id, 2, "asset_id", "Asset", isForeignKey: true, fkReference: "public.it_asset_laptop(id)", isNullable: false, inForm: true));
         childTable.Columns.Add(new WabColumn(childTable.Id, varchar.Id, 3, "document_type", "Document Type", length: 50, isNullable: false, inForm: true));
@@ -1144,22 +1091,17 @@ public class WabTableDesignerTests
     [Fact]
     public async Task SaveDraftAsync_PersistsJsonAttachmentFlagsOnJsonb_AndClearsOnNonJsonTypes()
     {
-        var env = WabSeedCatalog.GetEnvironments().Single(e => e.Code == "DEV");
-        var conn = new WabDatabaseConnection(env.Id, "pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
-        var schema = new WabSchema(conn.Id, "public", "Public", "Assets");
-        typeof(WabSchema).GetProperty(nameof(WabSchema.Connection))!.SetValue(schema, conn);
-        typeof(WabDatabaseConnection).GetProperty(nameof(WabDatabaseConnection.Environment))!.SetValue(conn, env);
+        var conn = new WabDatabaseConnection("pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
 
-        var table = new WabTable(schema.Id, "it_asset_laptop", "Laptop", "Assets");
-        typeof(WabTable).GetProperty(nameof(WabTable.Schema))!.SetValue(table, schema);
+        var table = new WabTable("it_asset_laptop", "Laptop", "Assets", connectionId: conn.Id);
+        typeof(WabTable).GetProperty(nameof(WabTable.Connection))!.SetValue(table, conn);
 
         var dataTypes = WabSeedCatalog.GetDataTypes();
         var repo = new Mock<IWabTableDesignerRepository>();
         var executor = new Mock<IPhysicalSchemaExecutor>();
 
         repo.Setup(r => r.GetTableForUpdateAsync(table.Id, It.IsAny<CancellationToken>())).ReturnsAsync(table);
-        repo.Setup(r => r.GetSchemaWithConnectionAsync(schema.Id, It.IsAny<CancellationToken>())).ReturnsAsync(schema);
-        repo.Setup(r => r.TableExistsAsync(schema.Id, "it_asset_laptop", table.Id, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        repo.Setup(r => r.TableExistsAsync("it_asset_laptop", table.Id, It.IsAny<CancellationToken>())).ReturnsAsync(false);
         repo.Setup(r => r.GetDataTypesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(dataTypes);
         repo.Setup(r => r.ReplaceColumnsAsync(table, It.IsAny<IReadOnlyList<WabColumn>>(), It.IsAny<CancellationToken>()))
             .Callback<WabTable, IReadOnlyList<WabColumn>, CancellationToken>((t, cols, _) =>
@@ -1173,7 +1115,6 @@ public class WabTableDesignerTests
         var sut = new WabTableDesignerService(repo.Object, executor.Object);
 
         var request = new SaveWabTableDraftRequest(
-            schema.Id,
             "it_asset_laptop",
             "Laptop",
             "Assets",
@@ -1201,19 +1142,15 @@ public class WabTableDesignerTests
     [Fact]
     public async Task UploadJsonColumnAttachmentsAsync_NormalizesTypeKey_AndSaveRecordReassignsPendingKey()
     {
-        var env = WabSeedCatalog.GetEnvironments().Single(e => e.Code == "DEV");
-        var conn = new WabDatabaseConnection(env.Id, "pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
-        var schema = new WabSchema(conn.Id, "public", "Public", "Assets");
-        typeof(WabSchema).GetProperty(nameof(WabSchema.Connection))!.SetValue(schema, conn);
-        typeof(WabDatabaseConnection).GetProperty(nameof(WabDatabaseConnection.Environment))!.SetValue(conn, env);
+        var conn = new WabDatabaseConnection("pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
 
         var dataTypes = WabSeedCatalog.GetDataTypes();
         var bigint = dataTypes.Single(d => d.TypeName == "BIGINT");
         var jsonb = dataTypes.Single(d => d.TypeName == "JSONB");
 
-        var table = new WabTable(schema.Id, "it_asset_laptop", "Laptop", "Assets");
+        var table = new WabTable("it_asset_laptop", "Laptop", "Assets", connectionId: conn.Id);
         table.MarkCreated("admin");
-        typeof(WabTable).GetProperty(nameof(WabTable.Schema))!.SetValue(table, schema);
+        typeof(WabTable).GetProperty(nameof(WabTable.Connection))!.SetValue(table, conn);
         table.Columns.Add(new WabColumn(table.Id, bigint.Id, 1, "id", "ID", isPrimaryKey: true, isNullable: false, identityMode: "ALWAYS", inForm: false));
         table.Columns.Add(new WabColumn(table.Id, jsonb.Id, 2, "documents", "Documents", isNullable: true, inForm: true, isJsonAttachment: true, jsonAttachmentTypes: "manual, invoice"));
 
@@ -1287,22 +1224,17 @@ public class WabTableDesignerTests
     [Fact]
     public async Task SaveDraftAsync_PersistsFullJsonSectionSchema_AndRejectsMalformedJson()
     {
-        var env = WabSeedCatalog.GetEnvironments().Single(e => e.Code == "DEV");
-        var conn = new WabDatabaseConnection(env.Id, "pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
-        var schema = new WabSchema(conn.Id, "public", "Public", "Assets");
-        typeof(WabSchema).GetProperty(nameof(WabSchema.Connection))!.SetValue(schema, conn);
-        typeof(WabDatabaseConnection).GetProperty(nameof(WabDatabaseConnection.Environment))!.SetValue(conn, env);
+        var conn = new WabDatabaseConnection("pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
 
-        var table = new WabTable(schema.Id, "it_asset_laptop", "Laptop", "Assets");
-        typeof(WabTable).GetProperty(nameof(WabTable.Schema))!.SetValue(table, schema);
+        var table = new WabTable("it_asset_laptop", "Laptop", "Assets", connectionId: conn.Id);
+        typeof(WabTable).GetProperty(nameof(WabTable.Connection))!.SetValue(table, conn);
 
         var dataTypes = WabSeedCatalog.GetDataTypes();
         var repo = new Mock<IWabTableDesignerRepository>();
         var executor = new Mock<IPhysicalSchemaExecutor>();
 
         repo.Setup(r => r.GetTableForUpdateAsync(table.Id, It.IsAny<CancellationToken>())).ReturnsAsync(table);
-        repo.Setup(r => r.GetSchemaWithConnectionAsync(schema.Id, It.IsAny<CancellationToken>())).ReturnsAsync(schema);
-        repo.Setup(r => r.TableExistsAsync(schema.Id, "it_asset_laptop", table.Id, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        repo.Setup(r => r.TableExistsAsync("it_asset_laptop", table.Id, It.IsAny<CancellationToken>())).ReturnsAsync(false);
         repo.Setup(r => r.GetDataTypesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(dataTypes);
         repo.Setup(r => r.ReplaceColumnsAsync(table, It.IsAny<IReadOnlyList<WabColumn>>(), It.IsAny<CancellationToken>()))
             .Callback<WabTable, IReadOnlyList<WabColumn>, CancellationToken>((t, cols, _) =>
@@ -1338,7 +1270,6 @@ public class WabTableDesignerTests
         """;
 
         var validRequest = new SaveWabTableDraftRequest(
-            schema.Id,
             "it_asset_laptop",
             "Laptop",
             "Assets",
@@ -1358,7 +1289,6 @@ public class WabTableDesignerTests
         jsonCol.JsonAttachmentTypes.Should().Be(schemaJson.Trim());
 
         var badRequest = new SaveWabTableDraftRequest(
-            schema.Id,
             "it_asset_laptop",
             "Laptop",
             "Assets",
@@ -1379,11 +1309,7 @@ public class WabTableDesignerTests
     [Fact]
     public async Task UploadJsonColumnAttachmentsAsync_EnforcesSchemaFieldRules_AndReassignsNestedIdsOnSaveAndUpdate()
     {
-        var env = WabSeedCatalog.GetEnvironments().Single(e => e.Code == "DEV");
-        var conn = new WabDatabaseConnection(env.Id, "pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
-        var schema = new WabSchema(conn.Id, "public", "Public", "Assets");
-        typeof(WabSchema).GetProperty(nameof(WabSchema.Connection))!.SetValue(schema, conn);
-        typeof(WabDatabaseConnection).GetProperty(nameof(WabDatabaseConnection.Environment))!.SetValue(conn, env);
+        var conn = new WabDatabaseConnection("pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
 
         var dataTypes = WabSeedCatalog.GetDataTypes();
         var bigint = dataTypes.Single(d => d.TypeName == "BIGINT");
@@ -1417,9 +1343,9 @@ public class WabTableDesignerTests
         }
         """;
 
-        var table = new WabTable(schema.Id, "it_asset_laptop", "Laptop", "Assets");
+        var table = new WabTable("it_asset_laptop", "Laptop", "Assets", connectionId: conn.Id);
         table.MarkCreated("admin");
-        typeof(WabTable).GetProperty(nameof(WabTable.Schema))!.SetValue(table, schema);
+        typeof(WabTable).GetProperty(nameof(WabTable.Connection))!.SetValue(table, conn);
         table.Columns.Add(new WabColumn(table.Id, bigint.Id, 1, "id", "ID", isPrimaryKey: true, isNullable: false, identityMode: "ALWAYS", inForm: false));
         table.Columns.Add(new WabColumn(table.Id, jsonb.Id, 2, "documents", "Documents", isNullable: true, inForm: true, isJsonAttachment: true, jsonAttachmentTypes: schemaJson));
 
@@ -1563,11 +1489,7 @@ public class WabTableDesignerTests
     [Fact]
     public async Task CreateDraftTableAsync_HandlesAssetCategoryForNonLookupAndClearsForLookup()
     {
-        var env = WabSeedCatalog.GetEnvironments().Single(e => e.Code == "DEV");
-        var conn = new WabDatabaseConnection(env.Id, "pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
-        var publicSchema = new WabSchema(conn.Id, "public", "Public", "General");
-        typeof(WabSchema).GetProperty(nameof(WabSchema.Connection))!.SetValue(publicSchema, conn);
-        typeof(WabDatabaseConnection).GetProperty(nameof(WabDatabaseConnection.Environment))!.SetValue(conn, env);
+        var conn = new WabDatabaseConnection("pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
 
         var dataTypes = WabSeedCatalog.GetDataTypes();
         WabTable? captured = null;
@@ -1575,13 +1497,13 @@ public class WabTableDesignerTests
         var repo = new Mock<IWabTableDesignerRepository>();
         var executor = new Mock<IPhysicalSchemaExecutor>();
 
-        repo.Setup(r => r.GetSchemaByNameWithConnectionAsync("public", It.IsAny<CancellationToken>())).ReturnsAsync(publicSchema);
-        repo.Setup(r => r.TableExistsAsync(publicSchema.Id, It.IsAny<string>(), null, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        repo.Setup(r => r.GetDefaultConnectionAsync(It.IsAny<CancellationToken>())).ReturnsAsync(conn);
+        repo.Setup(r => r.TableExistsAsync(It.IsAny<string>(), null, It.IsAny<CancellationToken>())).ReturnsAsync(false);
         repo.Setup(r => r.GetDataTypesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(dataTypes);
         repo.Setup(r => r.AddTableAsync(It.IsAny<WabTable>(), It.IsAny<CancellationToken>()))
             .Callback<WabTable, CancellationToken>((t, _) =>
             {
-                typeof(WabTable).GetProperty(nameof(WabTable.Schema))!.SetValue(t, publicSchema);
+                typeof(WabTable).GetProperty(nameof(WabTable.Connection))!.SetValue(t, conn);
                 captured = t;
             })
             .Returns(Task.CompletedTask);
@@ -1591,7 +1513,6 @@ public class WabTableDesignerTests
         var sut = new WabTableDesignerService(repo.Object, executor.Object);
 
         var itResult = await sut.CreateDraftTableAsync(new CreateWabTableRequest(
-            SchemaId: null,
             TableName: "it_asset_laptop",
             DisplayName: "IT Asset Laptop",
             IsLookup: false,
@@ -1602,7 +1523,6 @@ public class WabTableDesignerTests
         itResult.Value.AssetCategory.Should().Be("IT Assets");
 
         var nonItResult = await sut.CreateDraftTableAsync(new CreateWabTableRequest(
-            SchemaId: null,
             TableName: "office_furniture",
             DisplayName: "Office Furniture",
             IsLookup: false,
@@ -1612,7 +1532,6 @@ public class WabTableDesignerTests
         nonItResult.Value.AssetCategory.Should().Be("Non-IT Assets");
 
         var optionalResult = await sut.CreateDraftTableAsync(new CreateWabTableRequest(
-            SchemaId: null,
             TableName: "general_assets",
             DisplayName: "General Assets",
             IsLookup: false,
@@ -1622,7 +1541,6 @@ public class WabTableDesignerTests
         optionalResult.Value.AssetCategory.Should().BeNull();
 
         var lookupResult = await sut.CreateDraftTableAsync(new CreateWabTableRequest(
-            SchemaId: null,
             TableName: "asset_status_lkp",
             DisplayName: "Asset Statuses",
             IsLookup: true,
@@ -1633,7 +1551,6 @@ public class WabTableDesignerTests
         lookupResult.Value.AssetCategory.Should().BeNull();
 
         var invalidResult = await sut.CreateDraftTableAsync(new CreateWabTableRequest(
-            SchemaId: null,
             TableName: "bad_asset_cat",
             DisplayName: "Bad Asset Category",
             IsLookup: false,
@@ -1646,22 +1563,17 @@ public class WabTableDesignerTests
     [Fact]
     public async Task SaveDraftAsync_UpdatesAssetCategory_AndClearsWhenLookupEnabled()
     {
-        var env = WabSeedCatalog.GetEnvironments().Single(e => e.Code == "DEV");
-        var conn = new WabDatabaseConnection(env.Id, "pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
-        var schema = new WabSchema(conn.Id, "public", "Public", "General");
-        typeof(WabSchema).GetProperty(nameof(WabSchema.Connection))!.SetValue(schema, conn);
-        typeof(WabDatabaseConnection).GetProperty(nameof(WabDatabaseConnection.Environment))!.SetValue(conn, env);
+        var conn = new WabDatabaseConnection("pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
 
-        var table = new WabTable(schema.Id, "it_asset_laptop", "IT Asset Laptop", "General", assetCategory: WabAssetCategories.ItAssets);
-        typeof(WabTable).GetProperty(nameof(WabTable.Schema))!.SetValue(table, schema);
+        var table = new WabTable("it_asset_laptop", "IT Asset Laptop", "General", assetCategory: WabAssetCategories.ItAssets, connectionId: conn.Id);
+        typeof(WabTable).GetProperty(nameof(WabTable.Connection))!.SetValue(table, conn);
 
         var dataTypes = WabSeedCatalog.GetDataTypes();
         var repo = new Mock<IWabTableDesignerRepository>();
         var executor = new Mock<IPhysicalSchemaExecutor>();
 
         repo.Setup(r => r.GetTableForUpdateAsync(table.Id, It.IsAny<CancellationToken>())).ReturnsAsync(table);
-        repo.Setup(r => r.GetSchemaWithConnectionAsync(schema.Id, It.IsAny<CancellationToken>())).ReturnsAsync(schema);
-        repo.Setup(r => r.TableExistsAsync(schema.Id, "it_asset_laptop", table.Id, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        repo.Setup(r => r.TableExistsAsync("it_asset_laptop", table.Id, It.IsAny<CancellationToken>())).ReturnsAsync(false);
         repo.Setup(r => r.GetDataTypesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(dataTypes);
         repo.Setup(r => r.ReplaceColumnsAsync(table, It.IsAny<IReadOnlyList<WabColumn>>(), It.IsAny<CancellationToken>()))
             .Callback<WabTable, IReadOnlyList<WabColumn>, CancellationToken>((t, cols, _) =>
@@ -1680,21 +1592,21 @@ public class WabTableDesignerTests
         };
 
         var toNonIt = await sut.SaveDraftAsync(table.Id, new SaveWabTableDraftRequest(
-            schema.Id, "it_asset_laptop", "IT Asset Laptop", "General", "Transactional", "Draft", null, true, cols,
+            "it_asset_laptop", "IT Asset Laptop", "General", "Transactional", "Draft", null, true, cols,
             IsLookup: false, AssetCategory: WabAssetCategories.NonItAssets), "admin");
 
         toNonIt.IsSuccess.Should().BeTrue();
         toNonIt.Value.AssetCategory.Should().Be("Non-IT Assets");
 
         var toNone = await sut.SaveDraftAsync(table.Id, new SaveWabTableDraftRequest(
-            schema.Id, "it_asset_laptop", "IT Asset Laptop", "General", "Transactional", "Draft", null, true, cols,
+            "it_asset_laptop", "IT Asset Laptop", "General", "Transactional", "Draft", null, true, cols,
             IsLookup: false, AssetCategory: null), "admin");
 
         toNone.IsSuccess.Should().BeTrue();
         toNone.Value.AssetCategory.Should().BeNull();
 
         var toLookup = await sut.SaveDraftAsync(table.Id, new SaveWabTableDraftRequest(
-            schema.Id, "it_asset_laptop", "IT Asset Laptop", "General", "Transactional", "Draft", null, true, cols,
+            "it_asset_laptop", "IT Asset Laptop", "General", "Transactional", "Draft", null, true, cols,
             IsLookup: true, AssetCategory: WabAssetCategories.ItAssets), "admin");
 
         toLookup.IsSuccess.Should().BeTrue();
@@ -1708,13 +1620,13 @@ public class WabTableDesignerTests
         var tableService = new Mock<IWabTableDesignerService>();
         var createdId = Guid.NewGuid();
 
-        tableService.Setup(s => s.GetTablesAsync(null, It.IsAny<CancellationToken>()))
+        tableService.Setup(s => s.GetTablesAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync([
-                new WabTableSummaryDto(createdId, Guid.NewGuid(), "public", "pg_core_dev", "DEV", "it_asset_laptop", "IT Asset Laptop", "Assets", "Transactional", "Created", "v1.0", 3, DateTimeOffset.UtcNow)
+                new WabTableSummaryDto(createdId, "public", "pg_core_dev", "it_asset_laptop", "IT Asset Laptop", "Assets", "Transactional", "Created", "v1.0", 3, DateTimeOffset.UtcNow)
             ]);
 
         var detail = new WabTableDetailDto(
-            createdId, Guid.NewGuid(), "public", Guid.NewGuid(), "pg_core_dev", "DEV",
+            createdId, "public", Guid.NewGuid(), "pg_core_dev",
             "it_asset_laptop", "IT Asset Laptop", "Assets", "Transactional", null, true, "Created", "v1.0", true, DateTimeOffset.UtcNow,
             [
                 new WabColumnDto(Guid.NewGuid(), Guid.NewGuid(), "BIGINT", 1, "id", "ID", null, null, null, null, true, false, null, false, true, null, "ALWAYS", true, false, true),
@@ -1743,5 +1655,304 @@ public class WabTableDesignerTests
         model.ForeignKeyDisplayMaps.Should().NotBeNull();
         model.ForeignKeyDisplayMaps!["location_id"]["1"].Should().Be("HQ");
         model.ForeignKeyDisplayMaps["building_id"]["10"].Should().Be("Main Wing");
+    }
+
+    [Fact]
+    public async Task SaveDraftAsync_PersistsIsRequired_AndSaveAndUpdateRecordEnforceIt()
+    {
+        var conn = new WabDatabaseConnection("pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
+        var table = new WabTable("it_asset_laptop", "IT Asset Laptop", "General", assetCategory: WabAssetCategories.ItAssets, connectionId: conn.Id);
+        typeof(WabTable).GetProperty(nameof(WabTable.Connection))!.SetValue(table, conn);
+
+        var dataTypes = WabSeedCatalog.GetDataTypes();
+        var repo = new Mock<IWabTableDesignerRepository>();
+        var executor = new Mock<IPhysicalSchemaExecutor>();
+
+        repo.Setup(r => r.GetTableForUpdateAsync(table.Id, It.IsAny<CancellationToken>())).ReturnsAsync(table);
+        repo.Setup(r => r.TableExistsAsync("it_asset_laptop", table.Id, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        repo.Setup(r => r.GetDataTypesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(dataTypes);
+        repo.Setup(r => r.ReplaceColumnsAsync(table, It.IsAny<IReadOnlyList<WabColumn>>(), It.IsAny<CancellationToken>()))
+            .Callback<WabTable, IReadOnlyList<WabColumn>, CancellationToken>((t, cols, _) =>
+            {
+                t.Columns.Clear();
+                foreach (var c in cols) t.Columns.Add(c);
+            })
+            .Returns(Task.CompletedTask);
+        repo.Setup(r => r.GetTableDetailAsync(table.Id, It.IsAny<CancellationToken>())).ReturnsAsync(table);
+
+        executor.Setup(e => e.InsertTableRecordAsync(
+                conn,
+                "public",
+                "it_asset_laptop",
+                It.IsAny<IReadOnlyList<(WabColumnDto Column, string? RawValue)>>(),
+                It.IsAny<IReadOnlyList<string>>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Success<IReadOnlyDictionary<string, string?>>(new Dictionary<string, string?> { ["id"] = "1", ["name"] = "ThinkPad" }));
+
+        executor.Setup(e => e.UpdateTableRecordAsync(
+                conn,
+                "public",
+                "it_asset_laptop",
+                It.Is<WabColumnDto>(c => c.ColumnName == "id"),
+                "1",
+                It.IsAny<IReadOnlyList<(WabColumnDto Column, string? RawValue)>>(),
+                It.IsAny<IReadOnlyList<string>>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Success<IReadOnlyDictionary<string, string?>>(new Dictionary<string, string?> { ["id"] = "1", ["name"] = "ThinkPad X1" }));
+
+        var sut = new WabTableDesignerService(repo.Object, executor.Object);
+
+        var cols = new List<SaveWabColumnRequest>
+        {
+            new(null, "id", "ID", null, "BIGINT", null, null, null, true, false, null, false, true, null, "ALWAYS", true, false, true, IsRequired: true),
+            new(null, "name", "Asset Name", null, "VARCHAR", 100, null, null, false, false, null, true, false, null, "NONE", true, true, true, IsRequired: true),
+            new(null, "notes", "Notes", null, "VARCHAR", 200, null, null, false, false, null, true, false, null, "NONE", true, true, true, IsRequired: false)
+        };
+
+        var draftRes = await sut.SaveDraftAsync(table.Id, new SaveWabTableDraftRequest(
+            "it_asset_laptop", "IT Asset Laptop", "General", "Transactional", "Draft", null, true, cols,
+            AssetCategory: WabAssetCategories.ItAssets), "admin");
+
+        draftRes.IsSuccess.Should().BeTrue();
+        draftRes.Value.Columns.Single(c => c.ColumnName == "id").IsRequired.Should().BeFalse();
+        var nameCol = draftRes.Value.Columns.Single(c => c.ColumnName == "name");
+        nameCol.IsNullable.Should().BeTrue();
+        nameCol.IsRequired.Should().BeTrue();
+        draftRes.Value.Columns.Single(c => c.ColumnName == "notes").IsRequired.Should().BeFalse();
+
+        table.MarkCreated("admin");
+
+        var missingCreate = await sut.SaveTableRecordAsync(
+            table.Id,
+            new SaveWabTableRecordRequest(new Dictionary<string, string?> { ["notes"] = "Optional" }));
+        missingCreate.IsFailure.Should().BeTrue();
+        missingCreate.Error.Code.Should().Be("wab.record.required_field");
+
+        var validCreate = await sut.SaveTableRecordAsync(
+            table.Id,
+            new SaveWabTableRecordRequest(new Dictionary<string, string?> { ["name"] = "ThinkPad", ["notes"] = "" }));
+        validCreate.IsSuccess.Should().BeTrue();
+
+        var missingUpdate = await sut.UpdateTableRecordAsync(
+            table.Id,
+            new UpdateWabTableRecordRequest("1", new Dictionary<string, string?> { ["name"] = "   ", ["notes"] = "Updated" }));
+        missingUpdate.IsFailure.Should().BeTrue();
+        missingUpdate.Error.Code.Should().Be("wab.record.required_field");
+
+        var validUpdate = await sut.UpdateTableRecordAsync(
+            table.Id,
+            new UpdateWabTableRecordRequest("1", new Dictionary<string, string?> { ["name"] = "ThinkPad X1" }));
+        validUpdate.IsSuccess.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task GetParentRecordDetailAsync_AndUpdateTableRecordAsync_PreferSingleIdentityPkWhenAdditionalPkExists()
+    {
+        var conn = new WabDatabaseConnection("pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
+        var table = new WabTable("it_asset_laptop", "IT Asset Laptop", "General", assetCategory: WabAssetCategories.ItAssets, connectionId: conn.Id);
+        table.MarkCreated("admin");
+        typeof(WabTable).GetProperty(nameof(WabTable.Connection))!.SetValue(table, conn);
+
+        var dataTypes = WabSeedCatalog.GetDataTypes();
+        var bigint = dataTypes.Single(d => d.TypeName == "BIGINT");
+        var varchar = dataTypes.Single(d => d.TypeName == "VARCHAR");
+        table.Columns.Add(new WabColumn(table.Id, varchar.Id, 1, "name", "Name", isPrimaryKey: true, isNullable: false, identityMode: "NONE", inForm: true));
+        table.Columns.Add(new WabColumn(table.Id, bigint.Id, 2, "id", "ID", isPrimaryKey: true, isNullable: false, identityMode: "ALWAYS", inForm: false));
+
+        var repo = new Mock<IWabTableDesignerRepository>();
+        var executor = new Mock<IPhysicalSchemaExecutor>();
+        repo.Setup(r => r.GetTableDetailAsync(table.Id, It.IsAny<CancellationToken>())).ReturnsAsync(table);
+        repo.Setup(r => r.GetDataTypesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(dataTypes);
+        executor.Setup(e => e.GetFilteredTableRecordsAsync(
+                conn,
+                "public",
+                "it_asset_laptop",
+                It.IsAny<IReadOnlyList<string>>(),
+                It.Is<WabColumnDto>(c => c.ColumnName == "id"),
+                "42",
+                "id",
+                1,
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Success(new WabTableRecordsDto(
+                ["name", "id"],
+                [new Dictionary<string, string?> { ["id"] = "42", ["name"] = "MacBook" }])));
+
+        executor.Setup(e => e.UpdateTableRecordAsync(
+                conn,
+                "public",
+                "it_asset_laptop",
+                It.Is<WabColumnDto>(c => c.ColumnName == "id"),
+                "42",
+                It.IsAny<IReadOnlyList<(WabColumnDto Column, string? RawValue)>>(),
+                It.IsAny<IReadOnlyList<string>>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Success<IReadOnlyDictionary<string, string?>>(new Dictionary<string, string?> { ["id"] = "42", ["name"] = "MacBook Pro" }));
+
+        var sut = new WabTableDesignerService(repo.Object, executor.Object);
+
+        var detailRes = await sut.GetParentRecordDetailAsync(table.Id, "42");
+        detailRes.IsSuccess.Should().BeTrue();
+        detailRes.Value.KeyValue.Should().Be("42");
+
+        var updateRes = await sut.UpdateTableRecordAsync(
+            table.Id,
+            new UpdateWabTableRecordRequest("42", new Dictionary<string, string?> { ["name"] = "MacBook Pro" }));
+        updateRes.IsSuccess.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task GetDashboardAssetSummaryAsync_AggregatesCreatedItAndNonItAssetRecordCounts()
+    {
+        var conn = new WabDatabaseConnection("pg_core_dev", "localhost", 5432, "iats", "postgres", "ConnectionStrings:Default");
+
+        var itLaptops = new WabTable("it_laptops", "Laptops", "General", assetCategory: WabAssetCategories.ItAssets, connectionId: conn.Id);
+        itLaptops.MarkCreated("admin");
+        typeof(WabTable).GetProperty(nameof(WabTable.Connection))!.SetValue(itLaptops, conn);
+
+        var itMonitors = new WabTable("it_monitors", "Monitors", "General", assetCategory: WabAssetCategories.ItAssets, connectionId: conn.Id);
+        itMonitors.MarkCreated("admin");
+        typeof(WabTable).GetProperty(nameof(WabTable.Connection))!.SetValue(itMonitors, conn);
+
+        var nonItDesks = new WabTable("non_it_desks", "Desks", "General", assetCategory: WabAssetCategories.NonItAssets, connectionId: conn.Id);
+        nonItDesks.MarkCreated("admin");
+        typeof(WabTable).GetProperty(nameof(WabTable.Connection))!.SetValue(nonItDesks, conn);
+
+        var nonItBroken = new WabTable("non_it_missing", "Missing Table", "General", assetCategory: WabAssetCategories.NonItAssets, connectionId: conn.Id);
+        nonItBroken.MarkCreated("admin");
+        typeof(WabTable).GetProperty(nameof(WabTable.Connection))!.SetValue(nonItBroken, conn);
+
+        var draftIt = new WabTable("it_draft", "Draft IT", "General", assetCategory: WabAssetCategories.ItAssets, connectionId: conn.Id);
+        var lookupTbl = new WabTable("lkp_status", "Status Lookup", "General", isLookup: true, connectionId: conn.Id);
+        lookupTbl.MarkCreated("admin");
+        var uncategorizedTbl = new WabTable("other_tbl", "Other", "General", assetCategory: null, connectionId: conn.Id);
+        uncategorizedTbl.MarkCreated("admin");
+
+        var repo = new Mock<IWabTableDesignerRepository>();
+        repo.Setup(r => r.GetTablesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([itLaptops, itMonitors, nonItDesks, nonItBroken, draftIt, lookupTbl, uncategorizedTbl]);
+
+        var executor = new Mock<IPhysicalSchemaExecutor>();
+        executor.Setup(e => e.GetTableRecordCountAsync(conn, "public", "it_laptops", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Success(12L));
+        executor.Setup(e => e.GetTableRecordCountAsync(conn, "public", "it_monitors", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Success(8L));
+        executor.Setup(e => e.GetTableRecordCountAsync(conn, "public", "non_it_desks", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Success(5L));
+        executor.Setup(e => e.GetTableRecordCountAsync(conn, "public", "non_it_missing", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Failure<long>(new Error("wab.record.count_failed", "relation does not exist")));
+
+        var sut = new WabTableDesignerService(repo.Object, executor.Object);
+
+        var summary = await sut.GetDashboardAssetSummaryAsync();
+
+        summary.ItAssetsItemCount.Should().Be(20L);
+        summary.ItAssetsTableCount.Should().Be(2);
+        summary.NonItAssetsItemCount.Should().Be(5L);
+        summary.NonItAssetsTableCount.Should().Be(2);
+        summary.FailedTableCount.Should().Be(1);
+        summary.ItAssetTables.Select(t => t.DisplayName).Should().ContainInOrder("Laptops", "Monitors");
+        summary.NonItAssetTables.Select(t => t.DisplayName).Should().ContainInOrder("Desks", "Missing Table");
+
+        executor.Verify(e => e.GetTableRecordCountAsync(It.IsAny<WabDatabaseConnection?>(), "public", "it_draft", It.IsAny<CancellationToken>()), Times.Never);
+        executor.Verify(e => e.GetTableRecordCountAsync(It.IsAny<WabDatabaseConnection?>(), "public", "lkp_status", It.IsAny<CancellationToken>()), Times.Never);
+        executor.Verify(e => e.GetTableRecordCountAsync(It.IsAny<WabDatabaseConnection?>(), "public", "other_tbl", It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task NpgsqlPhysicalSchemaExecutor_GetTableRecordCountAsync_RejectsInvalidIdentifiers()
+    {
+        var config = new ConfigurationBuilder().Build();
+        var executor = new NpgsqlPhysicalSchemaExecutor(config);
+
+        var badSchema = await executor.GetTableRecordCountAsync(null, "INVALID-SCHEMA", "it_laptops");
+        badSchema.IsFailure.Should().BeTrue();
+        badSchema.Error.Code.Should().Be("wab.schema.invalid_name");
+
+        var badTable = await executor.GetTableRecordCountAsync(null, "public", "InvalidTable");
+        badTable.IsFailure.Should().BeTrue();
+        badTable.Error.Code.Should().Be("wab.table.invalid_name");
+    }
+
+    [Fact]
+    public async Task WabTableFormDesignerUiController_EnforcesPerTableSubModulePermissionsWhenConfigured()
+    {
+        var tableService = new Mock<IWabTableDesignerService>();
+        var setupState = new Mock<Iats.Infrastructure.Common.Authorization.IPermissionSetupState>();
+        setupState.Setup(s => s.HasAnyConfiguredPermissionsAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
+
+        var laptopsId = Guid.NewGuid();
+        var monitorsId = Guid.NewGuid();
+
+        tableService.Setup(s => s.GetTablesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([
+                new WabTableSummaryDto(laptopsId, "public", "pg_core_dev", "it_laptops", "Laptops", "General", "Transactional", "Created", "v1.0", 1, DateTimeOffset.UtcNow, IsLookup: false, AssetCategory: WabAssetCategories.ItAssets),
+                new WabTableSummaryDto(monitorsId, "public", "pg_core_dev", "it_monitors", "Monitors", "General", "Transactional", "Created", "v1.0", 1, DateTimeOffset.UtcNow, IsLookup: false, AssetCategory: WabAssetCategories.ItAssets)
+            ]);
+
+        var laptopDetail = new WabTableDetailDto(
+            laptopsId, "public", Guid.NewGuid(), "pg_core_dev",
+            "it_laptops", "Laptops", "General", "Transactional", null, true, "Created", "v1.0", true, DateTimeOffset.UtcNow,
+            [new WabColumnDto(Guid.NewGuid(), Guid.NewGuid(), "BIGINT", 1, "id", "ID", null, null, null, null, true, false, null, false, true, null, "ALWAYS", true, false, true)],
+            new WabValidationResultDto(true, [], [], ""),
+            IsLookup: false,
+            AssetCategory: WabAssetCategories.ItAssets);
+
+        var monitorDetail = new WabTableDetailDto(
+            monitorsId, "public", Guid.NewGuid(), "pg_core_dev",
+            "it_monitors", "Monitors", "General", "Transactional", null, true, "Created", "v1.0", true, DateTimeOffset.UtcNow,
+            [new WabColumnDto(Guid.NewGuid(), Guid.NewGuid(), "BIGINT", 1, "id", "ID", null, null, null, null, true, false, null, false, true, null, "ALWAYS", true, false, true)],
+            new WabValidationResultDto(true, [], [], ""),
+            IsLookup: false,
+            AssetCategory: WabAssetCategories.ItAssets);
+
+        tableService.Setup(s => s.GetTableDetailAsync(laptopsId, It.IsAny<CancellationToken>())).ReturnsAsync(laptopDetail);
+        tableService.Setup(s => s.GetTableDetailAsync(monitorsId, It.IsAny<CancellationToken>())).ReturnsAsync(monitorDetail);
+        tableService.Setup(s => s.GetTableRecordsAsync(laptopsId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Success(new WabTableRecordsDto(["id"], [])));
+        tableService.Setup(s => s.SaveTableRecordAsync(laptopsId, It.IsAny<SaveWabTableRecordRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Success(new SaveWabTableRecordResultDto("Saved", new Dictionary<string, string?>())));
+
+        var identity = new System.Security.Claims.ClaimsIdentity(
+            [
+                new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Name, "user1"),
+                new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Role, "Operator"),
+                new System.Security.Claims.Claim("permission", Iats.Infrastructure.Common.Authorization.PermissionClaims.SubModule("IT_ASSETS", "IT_LAPTOPS", "view")),
+                new System.Security.Claims.Claim("permission", Iats.Infrastructure.Common.Authorization.PermissionClaims.SubModule("IT_ASSETS", "IT_LAPTOPS", "add"))
+            ],
+            "TestAuth");
+
+        var controller = new WabTableFormDesignerUiController(tableService.Object, setupState.Object)
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new System.Security.Claims.ClaimsPrincipal(identity)
+                }
+            },
+            TempData = new Microsoft.AspNetCore.Mvc.ViewFeatures.TempDataDictionary(new DefaultHttpContext(), Mock.Of<Microsoft.AspNetCore.Mvc.ViewFeatures.ITempDataProvider>())
+        };
+
+        var indexRes = await controller.Index();
+        var view = indexRes.Should().BeOfType<ViewResult>().Subject;
+        var model = view.Model.Should().BeOfType<WabTableFormDesignerViewModel>().Subject;
+        model.GeneratedTables.Should().ContainSingle(t => t.Id == laptopsId);
+        model.CanAdd.Should().BeTrue();
+        model.CanEdit.Should().BeFalse();
+        model.CanDelete.Should().BeFalse();
+
+        var forbiddenRes = await controller.Index(tableId: monitorsId);
+        forbiddenRes.Should().BeOfType<ForbidResult>();
+
+        var insertForm = new FormCollection(new Dictionary<string, Microsoft.Extensions.Primitives.StringValues>());
+        var addRes = await controller.SaveRecord(laptopsId, insertForm);
+        addRes.Should().BeOfType<RedirectToActionResult>();
+
+        var updateForm = new FormCollection(new Dictionary<string, Microsoft.Extensions.Primitives.StringValues>
+        {
+            ["__RecordKey"] = "1"
+        });
+        var editRes = await controller.SaveRecord(laptopsId, updateForm);
+        editRes.Should().BeOfType<ForbidResult>();
     }
 }

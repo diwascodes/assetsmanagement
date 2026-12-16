@@ -277,6 +277,12 @@ namespace Iats.Modules.Wab.Infrastructure.Migrations
                         .HasDefaultValue(false)
                         .HasColumnName("is_primary_key");
 
+                    b.Property<bool>("IsRequired")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_required");
+
                     b.Property<bool>("IsSortable")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
@@ -862,10 +868,6 @@ namespace Iats.Modules.Wab.Infrastructure.Migrations
                         .HasColumnType("character varying(128)")
                         .HasColumnName("database_name");
 
-                    b.Property<Guid>("EnvironmentId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("environment_id");
-
                     b.Property<string>("Host")
                         .IsRequired()
                         .HasMaxLength(255)
@@ -937,9 +939,6 @@ namespace Iats.Modules.Wab.Infrastructure.Migrations
                     b.HasKey("Id")
                         .HasName("pk_wab_database_connection");
 
-                    b.HasIndex(new[] { "EnvironmentId" }, "ix_wab_database_connection_environment_id")
-                        .HasDatabaseName("ix_wab_database_connection_environment_id");
-
                     b.HasIndex(new[] { "IsActive" }, "ix_wab_database_connection_is_active")
                         .HasDatabaseName("ix_wab_database_connection_is_active");
 
@@ -950,155 +949,6 @@ namespace Iats.Modules.Wab.Infrastructure.Migrations
                     b.ToTable("wab_database_connection", "wab_meta", t =>
                         {
                             t.HasCheckConstraint("chk_wab_database_connection_port_range", "port >= 1 AND port <= 65535");
-                        });
-                });
-
-            modelBuilder.Entity("Iats.Modules.Wab.Domain.WabEnvironment", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid")
-                        .HasColumnName("id")
-                        .HasDefaultValueSql("gen_random_uuid()");
-
-                    b.Property<string>("BadgeCssClass")
-                        .HasMaxLength(50)
-                        .HasColumnType("character varying(50)")
-                        .HasColumnName("badge_css_class");
-
-                    b.Property<string>("Code")
-                        .IsRequired()
-                        .HasMaxLength(20)
-                        .HasColumnType("character varying(20)")
-                        .HasColumnName("code");
-
-                    b.Property<DateTimeOffset>("CreatedAt")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("created_at")
-                        .HasDefaultValueSql("now()");
-
-                    b.Property<string>("CreatedBy")
-                        .HasMaxLength(100)
-                        .HasColumnType("character varying(100)")
-                        .HasColumnName("created_by");
-
-                    b.Property<string>("Description")
-                        .HasMaxLength(500)
-                        .HasColumnType("character varying(500)")
-                        .HasColumnName("description");
-
-                    b.Property<bool>("IsActive")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("boolean")
-                        .HasDefaultValue(true)
-                        .HasColumnName("is_active");
-
-                    b.Property<bool>("IsProduction")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("boolean")
-                        .HasDefaultValue(false)
-                        .HasColumnName("is_production");
-
-                    b.Property<string>("Name")
-                        .IsRequired()
-                        .HasMaxLength(100)
-                        .HasColumnType("character varying(100)")
-                        .HasColumnName("name");
-
-                    b.Property<bool>("RequiresApproval")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("boolean")
-                        .HasDefaultValue(false)
-                        .HasColumnName("requires_approval");
-
-                    b.Property<int>("SortOrder")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("integer")
-                        .HasDefaultValue(0)
-                        .HasColumnName("sort_order");
-
-                    b.Property<DateTimeOffset?>("UpdatedAt")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("updated_at");
-
-                    b.Property<string>("UpdatedBy")
-                        .HasMaxLength(100)
-                        .HasColumnType("character varying(100)")
-                        .HasColumnName("updated_by");
-
-                    b.HasKey("Id")
-                        .HasName("pk_wab_environment_master");
-
-                    b.HasIndex(new[] { "SortOrder" }, "ix_wab_environment_master_sort_order")
-                        .HasDatabaseName("ix_wab_environment_master_sort_order");
-
-                    b.HasIndex(new[] { "Code" }, "uq_wab_environment_master_code")
-                        .IsUnique()
-                        .HasDatabaseName("ix_wab_environment_master_code");
-
-                    b.ToTable("wab_environment_master", "wab_meta");
-
-                    b.HasData(
-                        new
-                        {
-                            Id = new Guid("10000000-0000-0000-0000-000000000001"),
-                            BadgeCssClass = "badge-dev",
-                            Code = "DEV",
-                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 8, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
-                            CreatedBy = "system",
-                            Description = "Sandbox and active schema design environment.",
-                            IsActive = true,
-                            IsProduction = false,
-                            Name = "Development",
-                            RequiresApproval = false,
-                            SortOrder = 1,
-                            UpdatedBy = "system"
-                        },
-                        new
-                        {
-                            Id = new Guid("10000000-0000-0000-0000-000000000002"),
-                            BadgeCssClass = "badge-qa",
-                            Code = "QA",
-                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 8, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
-                            CreatedBy = "system",
-                            Description = "Quality assurance and integration verification environment.",
-                            IsActive = true,
-                            IsProduction = false,
-                            Name = "QA",
-                            RequiresApproval = false,
-                            SortOrder = 2,
-                            UpdatedBy = "system"
-                        },
-                        new
-                        {
-                            Id = new Guid("10000000-0000-0000-0000-000000000003"),
-                            BadgeCssClass = "badge-uat",
-                            Code = "UAT",
-                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 8, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
-                            CreatedBy = "system",
-                            Description = "User acceptance testing environment prior to production release.",
-                            IsActive = true,
-                            IsProduction = false,
-                            Name = "UAT",
-                            RequiresApproval = false,
-                            SortOrder = 3,
-                            UpdatedBy = "system"
-                        },
-                        new
-                        {
-                            Id = new Guid("10000000-0000-0000-0000-000000000004"),
-                            BadgeCssClass = "badge-prod",
-                            Code = "PROD",
-                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 8, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
-                            CreatedBy = "system",
-                            Description = "Production environment requiring mandatory DBA/Reviewer approval.",
-                            IsActive = true,
-                            IsProduction = true,
-                            Name = "Production",
-                            RequiresApproval = true,
-                            SortOrder = 4,
-                            UpdatedBy = "system"
                         });
                 });
 
@@ -1191,94 +1041,6 @@ namespace Iats.Modules.Wab.Infrastructure.Migrations
                     b.ToTable("wab_record_attachment", "wab_meta");
                 });
 
-            modelBuilder.Entity("Iats.Modules.Wab.Domain.WabSchema", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid")
-                        .HasColumnName("id")
-                        .HasDefaultValueSql("gen_random_uuid()");
-
-                    b.Property<string>("ApplicationModule")
-                        .IsRequired()
-                        .HasMaxLength(120)
-                        .HasColumnType("character varying(120)")
-                        .HasColumnName("application_module");
-
-                    b.Property<Guid>("ConnectionId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("connection_id");
-
-                    b.Property<DateTimeOffset>("CreatedAt")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("created_at")
-                        .HasDefaultValueSql("now()");
-
-                    b.Property<string>("CreatedBy")
-                        .HasMaxLength(100)
-                        .HasColumnType("character varying(100)")
-                        .HasColumnName("created_by");
-
-                    b.Property<string>("Description")
-                        .HasMaxLength(1000)
-                        .HasColumnType("character varying(1000)")
-                        .HasColumnName("description");
-
-                    b.Property<string>("DisplayName")
-                        .IsRequired()
-                        .HasMaxLength(150)
-                        .HasColumnType("character varying(150)")
-                        .HasColumnName("display_name");
-
-                    b.Property<bool>("IsActive")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("boolean")
-                        .HasDefaultValue(true)
-                        .HasColumnName("is_active");
-
-                    b.Property<bool>("IsSystem")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("boolean")
-                        .HasDefaultValue(false)
-                        .HasColumnName("is_system");
-
-                    b.Property<string>("SchemaName")
-                        .IsRequired()
-                        .HasMaxLength(63)
-                        .HasColumnType("character varying(63)")
-                        .HasColumnName("schema_name");
-
-                    b.Property<string>("Status")
-                        .IsRequired()
-                        .ValueGeneratedOnAdd()
-                        .HasMaxLength(30)
-                        .HasColumnType("character varying(30)")
-                        .HasDefaultValue("Active")
-                        .HasColumnName("status");
-
-                    b.Property<DateTimeOffset?>("UpdatedAt")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("updated_at");
-
-                    b.Property<string>("UpdatedBy")
-                        .HasMaxLength(100)
-                        .HasColumnType("character varying(100)")
-                        .HasColumnName("updated_by");
-
-                    b.HasKey("Id")
-                        .HasName("pk_wab_schema_master");
-
-                    b.HasIndex(new[] { "Status" }, "ix_wab_schema_master_status")
-                        .HasDatabaseName("ix_wab_schema_master_status");
-
-                    b.HasIndex(new[] { "ConnectionId", "SchemaName" }, "uq_wab_schema_master_conn_schema")
-                        .IsUnique()
-                        .HasDatabaseName("ix_wab_schema_master_connection_id_schema_name");
-
-                    b.ToTable("wab_schema_master", "wab_meta");
-                });
-
             modelBuilder.Entity("Iats.Modules.Wab.Domain.WabTable", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1303,6 +1065,10 @@ namespace Iats.Modules.Wab.Infrastructure.Migrations
                         .HasColumnType("boolean")
                         .HasDefaultValue(true)
                         .HasColumnName("audit_enabled");
+
+                    b.Property<Guid?>("ConnectionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("connection_id");
 
                     b.Property<DateTimeOffset>("CreatedAt")
                         .ValueGeneratedOnAdd()
@@ -1337,10 +1103,6 @@ namespace Iats.Modules.Wab.Infrastructure.Migrations
                         .HasColumnType("boolean")
                         .HasDefaultValue(false)
                         .HasColumnName("is_lookup");
-
-                    b.Property<Guid>("SchemaId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("schema_id");
 
                     b.Property<string>("Status")
                         .IsRequired()
@@ -1384,12 +1146,15 @@ namespace Iats.Modules.Wab.Infrastructure.Migrations
                     b.HasKey("Id")
                         .HasName("pk_wab_table_master");
 
+                    b.HasIndex("ConnectionId")
+                        .HasDatabaseName("ix_wab_table_master_connection_id");
+
                     b.HasIndex(new[] { "Status" }, "ix_wab_table_master_status")
                         .HasDatabaseName("ix_wab_table_master_status");
 
-                    b.HasIndex(new[] { "SchemaId", "TableName" }, "uq_wab_table_master_schema_table")
+                    b.HasIndex(new[] { "TableName" }, "uq_wab_table_master_table_name")
                         .IsUnique()
-                        .HasDatabaseName("ix_wab_table_master_schema_id_table_name");
+                        .HasDatabaseName("ix_wab_table_master_table_name");
 
                     b.ToTable("wab_table_master", "wab_meta");
                 });
@@ -1436,40 +1201,15 @@ namespace Iats.Modules.Wab.Infrastructure.Migrations
                     b.Navigation("Table");
                 });
 
-            modelBuilder.Entity("Iats.Modules.Wab.Domain.WabDatabaseConnection", b =>
-                {
-                    b.HasOne("Iats.Modules.Wab.Domain.WabEnvironment", "Environment")
-                        .WithMany("Connections")
-                        .HasForeignKey("EnvironmentId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired()
-                        .HasConstraintName("fk_wab_database_connection_environment_id");
-
-                    b.Navigation("Environment");
-                });
-
-            modelBuilder.Entity("Iats.Modules.Wab.Domain.WabSchema", b =>
-                {
-                    b.HasOne("Iats.Modules.Wab.Domain.WabDatabaseConnection", "Connection")
-                        .WithMany("Schemas")
-                        .HasForeignKey("ConnectionId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired()
-                        .HasConstraintName("fk_wab_schema_master_connection_id");
-
-                    b.Navigation("Connection");
-                });
-
             modelBuilder.Entity("Iats.Modules.Wab.Domain.WabTable", b =>
                 {
-                    b.HasOne("Iats.Modules.Wab.Domain.WabSchema", "Schema")
+                    b.HasOne("Iats.Modules.Wab.Domain.WabDatabaseConnection", "Connection")
                         .WithMany("Tables")
-                        .HasForeignKey("SchemaId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired()
-                        .HasConstraintName("fk_wab_table_master_schema_id");
+                        .HasForeignKey("ConnectionId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("fk_wab_table_master_connection_id");
 
-                    b.Navigation("Schema");
+                    b.Navigation("Connection");
                 });
 
             modelBuilder.Entity("Iats.Modules.Wab.Domain.WabDataType", b =>
@@ -1478,16 +1218,6 @@ namespace Iats.Modules.Wab.Infrastructure.Migrations
                 });
 
             modelBuilder.Entity("Iats.Modules.Wab.Domain.WabDatabaseConnection", b =>
-                {
-                    b.Navigation("Schemas");
-                });
-
-            modelBuilder.Entity("Iats.Modules.Wab.Domain.WabEnvironment", b =>
-                {
-                    b.Navigation("Connections");
-                });
-
-            modelBuilder.Entity("Iats.Modules.Wab.Domain.WabSchema", b =>
                 {
                     b.Navigation("Tables");
                 });

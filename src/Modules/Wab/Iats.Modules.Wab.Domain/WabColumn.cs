@@ -40,6 +40,7 @@ public sealed class WabColumn : AuditableEntity
     public string? ParentColumnName { get; private set; }
     public string? CascadeFilterColumn { get; private set; }
     public bool IsNullable { get; private set; } = true;
+    public bool IsRequired { get; private set; }
     public bool IsUnique { get; private set; }
     public string? DefaultValue { get; private set; }
     public string IdentityMode { get; private set; } = WabIdentityModes.None;
@@ -86,7 +87,8 @@ public sealed class WabColumn : AuditableEntity
         string? parentColumnName = null,
         string? cascadeFilterColumn = null,
         bool isJsonAttachment = false,
-        string? jsonAttachmentTypes = null)
+        string? jsonAttachmentTypes = null,
+        bool isRequired = false)
     {
         if (tableId == Guid.Empty)
             throw new ArgumentException("TableId cannot be empty.", nameof(tableId));
@@ -118,7 +120,8 @@ public sealed class WabColumn : AuditableEntity
             parentColumnName,
             cascadeFilterColumn,
             isJsonAttachment,
-            jsonAttachmentTypes);
+            jsonAttachmentTypes,
+            isRequired);
         CreatedBy = string.IsNullOrWhiteSpace(createdBy) ? null : createdBy.Trim();
     }
 
@@ -148,7 +151,8 @@ public sealed class WabColumn : AuditableEntity
         string? parentColumnName = null,
         string? cascadeFilterColumn = null,
         bool isJsonAttachment = false,
-        string? jsonAttachmentTypes = null)
+        string? jsonAttachmentTypes = null,
+        bool isRequired = false)
     {
         if (dataTypeId == Guid.Empty)
             throw new ArgumentException("DataTypeId cannot be empty.", nameof(dataTypeId));
@@ -206,6 +210,7 @@ public sealed class WabColumn : AuditableEntity
         ParentColumnName = normalizedParentCol;
         CascadeFilterColumn = normalizedFilterCol;
         IsNullable = isNullable;
+        IsRequired = isRequired;
         IsUnique = isUnique;
         DefaultValue = string.IsNullOrWhiteSpace(defaultValue) ? null : defaultValue.Trim();
         IdentityMode = normalizedIdentity;

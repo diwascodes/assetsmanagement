@@ -51,16 +51,28 @@
     var canViewAssets = isAuthenticated && User.HasPermission(AssetsPermissions.Read);
     var canAddAsset = isAuthenticated && (User.HasPermission(AssetsPermissions.Add) || User.HasPermission(AssetsPermissions.Write));
     var canViewLookup = isAuthenticated && User.HasPermission(ConfigurationPermissions.Read);
-    var canViewWab = true;// isAuthenticated && (isAdmin || User.HasPermission(WabPermissions.Read));
-    var canManageIdentity = true;
-    // isAuthenticated
-    //     ? (isAdmin || User.HasPermission(IdentityPermissions.ManageUsers) || !hasConfiguredPermissions)
-    //     : !hasConfiguredPermissions;
+    var allowBootstrapAccess = isAuthenticated && (isAdmin || !hasConfiguredPermissions);
+    var canManageIdentity = isAuthenticated
+        ? (isAdmin || User.HasPermission(IdentityPermissions.ManageUsers) || !hasConfiguredPermissions)
+        : !hasConfiguredPermissions;
+
+    var canViewTableDesigner = allowBootstrapAccess
+        || (isAuthenticated && (User.HasSubModulePermission(WabMenuCodes.WabStudio, WabMenuCodes.TableDesigner, PermissionAction.View)
+            || User.HasPermission(WabPermissions.Read)));
+    var canViewFormDesigner = allowBootstrapAccess
+        || (isAuthenticated && User.HasSubModulePermission(WabMenuCodes.WabStudio, WabMenuCodes.TableFormDesigner, PermissionAction.View));
+
+    var canViewItAssetsGroup = allowBootstrapAccess
+        || (isAuthenticated && User.HasPermission(PermissionClaims.Module(WabMenuCodes.ItAssets, PermissionAction.View)));
+    var canViewNonItAssetsGroup = allowBootstrapAccess
+        || (isAuthenticated && User.HasPermission(PermissionClaims.Module(WabMenuCodes.NonItAssets, PermissionAction.View)));
+    var canViewLookupGroup = allowBootstrapAccess
+        || (isAuthenticated && User.HasPermission(PermissionClaims.Module(WabMenuCodes.Lookup, PermissionAction.View)));
 
     IReadOnlyList<WabTableSummaryDto> generatedItAssetTables = [];
     IReadOnlyList<WabTableSummaryDto> generatedNonItAssetTables = [];
     IReadOnlyList<WabTableSummaryDto> generatedLookupTables = [];
-    if (canViewWab)
+    if (isAuthenticated)
     {
         try
         {
@@ -76,14 +88,17 @@
 
             generatedItAssetTables = generatedMainTables
                 .Where(t => string.Equals(t.AssetCategory, WabAssetCategories.ItAssets, StringComparison.OrdinalIgnoreCase))
+                .Where(t => allowBootstrapAccess || User.HasSubModulePermission(WabMenuCodes.ItAssets, WabMenuCodes.ForTable(t.TableName), PermissionAction.View))
                 .ToList();
 
             generatedNonItAssetTables = generatedMainTables
                 .Where(t => string.Equals(t.AssetCategory, WabAssetCategories.NonItAssets, StringComparison.OrdinalIgnoreCase))
+                .Where(t => allowBootstrapAccess || User.HasSubModulePermission(WabMenuCodes.NonItAssets, WabMenuCodes.ForTable(t.TableName), PermissionAction.View))
                 .ToList();
 
             generatedLookupTables = generatedTables
                 .Where(t => t.IsLookup)
+                .Where(t => allowBootstrapAccess || User.HasSubModulePermission(WabMenuCodes.Lookup, WabMenuCodes.ForTable(t.TableName), PermissionAction.View))
                 .ToList();
         }
         catch
@@ -91,6 +106,12 @@
             // Keep layout rendering resilient if WAB metadata tables are not yet initialized.
         }
     }
+
+    var showItAssetsGroup = isAuthenticated && (generatedItAssetTables.Count > 0 || canViewItAssetsGroup);
+    var showNonItAssetsGroup = isAuthenticated && (generatedNonItAssetTables.Count > 0 || canViewNonItAssetsGroup);
+    var showAssetsCatalog = canViewAssets || canAddAsset || showItAssetsGroup || showNonItAssetsGroup;
+    var showWabStudio = isAuthenticated && (canViewTableDesigner || canViewFormDesigner);
+    var showLookupMenu = isAuthenticated && (generatedLookupTables.Count > 0 || canViewLookupGroup);
 
     var currentTableIdStr = ViewContext.HttpContext.Request.Query["tableId"].ToString();
     Guid.TryParse(currentTableIdStr, out var currentTableId);
@@ -101,8 +122,7 @@
     var assetsOpen = string.Equals(controller, "AssetsUi", StringComparison.OrdinalIgnoreCase)
         || itAssetsOpen
         || nonItAssetsOpen;
-    var wabOpen = string.Equals(controller, "WabMetadataUi", StringComparison.OrdinalIgnoreCase)
-        || string.Equals(controller, "WabTableDesignerUi", StringComparison.OrdinalIgnoreCase)
+    var wabOpen = string.Equals(controller, "WabTableDesignerUi", StringComparison.OrdinalIgnoreCase)
         || (isFormDesignerPage && !itAssetsOpen && !nonItAssetsOpen);
     var lookupOpen = string.Equals(controller, "WabLookupUi", StringComparison.OrdinalIgnoreCase);
 
@@ -200,7 +220,7 @@
                         </a>
                     </li>
 
-                    @if (canViewAssets || canAddAsset || canViewWab)
+                    @if (showAssetsCatalog)
                     {
                         <li class="nav-header">CATALOG</li>
                         <li class="nav-item @(assetsOpen ? "menu-open" : "")">
@@ -209,14 +229,13 @@
                                 <p>Assets <i class="nav-arrow bi bi-chevron-right"></i></p>
                             </a>
                             <ul class="nav nav-treeview">
-                                @if (canViewWab)
-                                {
+                                @{
                                     var assetGroups = new[]
                                     {
-                                        (Title: "IT Asset", Icon: "bi-pc-display", IsOpen: itAssetsOpen, EmptyText: "No IT Asset tables", Tables: generatedItAssetTables),
-                                        (Title: "Non-IT Asset", Icon: "bi-building", IsOpen: nonItAssetsOpen, EmptyText: "No Non-IT Asset tables", Tables: generatedNonItAssetTables)
+                                        (Show: showItAssetsGroup, Title: "IT Asset", Icon: "bi-pc-display", IsOpen: itAssetsOpen, EmptyText: "No IT Asset tables", Tables: generatedItAssetTables),
+                                        (Show: showNonItAssetsGroup, Title: "Non-IT Asset", Icon: "bi-building", IsOpen: nonItAssetsOpen, EmptyText: "No Non-IT Asset tables", Tables: generatedNonItAssetTables)
                                     };
-                                    foreach (var grp in assetGroups)
+                                    foreach (var grp in assetGroups.Where(g => g.Show))
                                     {
                                         <li class="nav-item @(grp.IsOpen ? "menu-open" : "")">
                                             <a href="#" class="nav-link @(grp.IsOpen ? "active" : "")">
@@ -265,7 +284,7 @@
                         </li>
                     } *@
 
-                    @if (canViewWab)
+                    @if (showWabStudio)
                     {
                         <li class="nav-header">WAB STUDIO</li>
                         <li class="nav-item @(wabOpen ? "menu-open" : "")">
@@ -274,27 +293,30 @@
                                 <p>WAB Studio <i class="nav-arrow bi bi-chevron-right"></i></p>
                             </a>
                             <ul class="nav nav-treeview">
-                                <li class="nav-item">
-                                    <a asp-controller="WabMetadataUi" asp-action="Index" class="nav-link @Active("WabMetadataUi", "Index")">
-                                        <i class="nav-icon bi bi-circle"></i>
-                                        <p>Metadata Schema</p>
-                                    </a>
-                                </li>
-                                <li class="nav-item">
-                                    <a asp-controller="WabTableDesignerUi" asp-action="Index" class="nav-link @Active("WabTableDesignerUi", "Index")">
-                                        <i class="nav-icon bi bi-circle"></i>
-                                        <p>Table Designer</p>
-                                    </a>
-                                </li>
-                                <li class="nav-item">
-                                    <a asp-controller="WabTableFormDesignerUi" asp-action="Index" class="nav-link @Active("WabTableFormDesignerUi", "Index")">
-                                        <i class="nav-icon bi bi-circle"></i>
-                                        <p>Table Form Designer</p>
-                                    </a>
-                                </li>
+                                @if (canViewTableDesigner)
+                                {
+                                    <li class="nav-item">
+                                        <a asp-controller="WabTableDesignerUi" asp-action="Index" class="nav-link @Active("WabTableDesignerUi", "Index")">
+                                            <i class="nav-icon bi bi-circle"></i>
+                                            <p>Table Designer</p>
+                                        </a>
+                                    </li>
+                                }
+                                @if (canViewFormDesigner)
+                                {
+                                    <li class="nav-item">
+                                        <a asp-controller="WabTableFormDesignerUi" asp-action="Index" class="nav-link @Active("WabTableFormDesignerUi", "Index")">
+                                            <i class="nav-icon bi bi-circle"></i>
+                                            <p>Table Form Designer</p>
+                                        </a>
+                                    </li>
+                                }
                             </ul>
                         </li>
+                    }
 
+                    @if (showLookupMenu)
+                    {
                         <li class="nav-header">LOOKUP</li>
                         <li class="nav-item @(lookupOpen ? "menu-open" : "")">
                             <a href="#" class="nav-link @(lookupOpen ? "active" : "")">
@@ -372,12 +394,12 @@
                     } *@
 
                     <li class="nav-header">ACCOUNT</li>
-                 @*    @if (canManageIdentity)
+                    @if (canManageIdentity)
                     {
                         <li class="nav-item">
-                            <a asp-controller="Modules" asp-action="Index" class="nav-link @Active("Modules", "Index")">
-                                <i class="nav-icon bi bi-diagram-3"></i>
-                                <p>Modules</p>
+                            <a asp-controller="Account" asp-action="UserManagement" class="nav-link @Active("Account", "UserManagement")">
+                                <i class="nav-icon bi bi-people"></i>
+                                <p>User Roles</p>
                             </a>
                         </li>
                         <li class="nav-item">
@@ -392,7 +414,7 @@
                                 <p>Role Permissions</p>
                             </a>
                         </li>
-                    } *@
+                    }
                     @if (!isAuthenticated)
                     {
                         <li class="nav-item">

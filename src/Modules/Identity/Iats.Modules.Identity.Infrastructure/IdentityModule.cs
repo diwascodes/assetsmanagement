@@ -42,6 +42,8 @@ public static class IdentityModule
         services.AddScoped<IRoleModulePermissionRepository, RoleModulePermissionRepository>();
         services.AddScoped<IPermissionCacheInvalidator, PermissionCacheInvalidator>();
         services.AddScoped<IRolePermissionService, RolePermissionService>();
+        services.AddScoped<IPermissionSetupState>(sp =>
+            new RolePermissionSetupState(sp.GetRequiredService<IRoleModulePermissionRepository>()));
         services.AddScoped<IModuleRepository, ModuleRepository>();
         services.AddScoped<IModuleService, ModuleService>();
         services.AddScoped<IIdentityService, IdentityService>();

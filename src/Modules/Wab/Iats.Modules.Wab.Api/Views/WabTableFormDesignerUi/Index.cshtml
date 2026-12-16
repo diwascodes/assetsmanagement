@@ -8,7 +8,10 @@
     ViewData["Breadcrumb"] = "Assets";
     ViewData["BreadcrumbController"] = "AssetsUi";
 
-    var canSave = User.IsInRole("Admin") || User.HasPermission(WabPermissions.DesignTables);
+    var canAdd = Model.CanAdd;
+    var canEdit = Model.CanEdit;
+    var canDelete = Model.CanDelete;
+    var canSave = canAdd || canEdit;
     var isEditingParent = !string.IsNullOrWhiteSpace(Model.SelectedRecordKey) && Model.SelectedRecordDetail is not null;
     var activeChildSections = (Model.ActiveTable?.ChildSections ?? [])
         .Where(s => s.IsActive)
@@ -81,11 +84,11 @@ else
         <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
             <div class="d-flex flex-wrap align-items-center gap-2">
                 <h5 class="card-title mb-0">
-                    <i class="bi bi-table me-2"></i>@Model.ActiveTable.DisplayName
+                    <i class="bi bi-table me-2"></i> Device Information
                 </h5>
              @*    <span id="recordsCountBadge" class="badge text-bg-secondary">@Model.Records.Rows.Count row(s)</span> *@
             </div>
-            @if (canSave && Model.FormFields.Count > 0)
+            @if (canAdd && Model.FormFields.Count > 0)
             {
                 <button type="button" id="btnOpenCreateRecordModal" class="btn btn-primary btn-sm ms-auto">
                     <i class="bi bi-plus-lg me-1"></i>Create
@@ -127,7 +130,7 @@ else
                             <div class="row g-3">
                                 @foreach (var col in Model.FormFields)
                                 {
-                                    var isRequired = !col.IsNullable && string.IsNullOrWhiteSpace(col.DefaultValue);
+                                    var isRequired = col.IsRequired || (!col.IsNullable && string.IsNullOrWhiteSpace(col.DefaultValue) && !string.Equals(col.IdentityMode, "ALWAYS", StringComparison.OrdinalIgnoreCase));
                                     var upperType = (col.DataTypeName ?? string.Empty).Trim().ToUpperInvariant();
                                     var isJsonAtt = col.IsJsonAttachment && upperType is "JSON" or "JSONB";
                                     var fieldId = $"fld_{col.ColumnName}";
@@ -173,7 +176,7 @@ else
                                         {
                                             <div class="form-check form-switch mt-1">
                                                 <input type="hidden" name="@col.ColumnName" value="false" />
-                                                <input id="@fieldId" name="@col.ColumnName" data-col-name="@col.ColumnName" type="checkbox" value="true" class="form-check-input parent-field-input" @(!canSave ? "disabled" : "") />
+                                                <input id="@fieldId" name="@col.ColumnName" data-col-name="@col.ColumnName" type="checkbox" value="true" class="form-check-input parent-field-input" @(col.IsRequired ? "required" : "") @(!canSave ? "disabled" : "") />
                                                 <label class="form-check-label" for="@fieldId">Yes / Enabled</label>
                                             </div>
                                         }
@@ -262,7 +265,10 @@ else
             let currentRecordKey = selectedRecordKey || '';
             const selectedParentRow = @Html.Raw(selectedRowJson);
             const initialChildSections = @Html.Raw(childSectionsJson);
-            const canSave = @(canSave ? "true" : "false");
+            const canAdd = @(canAdd ? "true" : "false");
+            const canEdit = @(canEdit ? "true" : "false");
+            const canDelete = @(canDelete ? "true" : "false");
+            const canSave = canAdd || canEdit;
 
             const recordModalEl = document.getElementById('recordEntryModal');
             const recordModalTitleEl = document.getElementById('recordModalTitle');
@@ -327,7 +333,12 @@ else
             });
 
             const formEl = document.getElementById('mainTableEntryForm');
+            let suppressNextResetCascade = false;
             formEl?.addEventListener('reset', () => {
+                if (suppressNextResetCascade) {
+                    suppressNextResetCascade = false;
+                    return;
+                }
                 window.setTimeout(() => parentCascadeApi?.resetAllChildren(), 0);
             });
 
@@ -555,7 +566,7 @@ else
                                 </a>
                                 <span class="d-inline-flex align-items-center gap-1 flex-shrink-0">
                                     <span class="text-muted" style="font-size:0.7rem;">${formatBytes(f.sizeBytes)}</span>
-                                    ${canSave ? `<button type="button" class="btn btn-link text-danger p-0 lh-1 jf-btn-del-file" ${commonAttrs} data-file-idx="${fIdx}" title="Delete file" style="font-size:0.9rem;">&times;</button>` : ''}
+                                    ${canDelete ? `<button type="button" class="btn btn-link text-danger p-0 lh-1 jf-btn-del-file" ${commonAttrs} data-file-idx="${fIdx}" title="Delete file" style="font-size:0.9rem;">&times;</button>` : ''}
                                 </span>
                             </div>`).join('');
 
@@ -965,13 +976,16 @@ else
             });
 
             const populateModalFromRow = async (row, keyValue) => {
-                formEl?.reset();
+                if (formEl) {
+                    suppressNextResetCascade = true;
+                    formEl.reset();
+                }
                 currentRecordKey = keyValue || '';
                 if (recordKeyInputEl) recordKeyInputEl.value = currentRecordKey;
                 if (recordModalTitleEl) recordModalTitleEl.textContent = `Edit ${activeTableDisplay}`;
                 if (btnRecordResetEl) btnRecordResetEl.classList.add('d-none');
                 if (btnRecordSubmitEl) {
-                    btnRecordSubmitEl.className = 'btn btn-success';
+                    btnRecordSubmitEl.className = `btn btn-success${canEdit ? '' : ' d-none'}`;
                     btnRecordSubmitEl.innerHTML = '<i class="bi bi-check2-square me-1"></i> Update';
                 }
 
@@ -988,13 +1002,16 @@ else
             };
 
             const resetModalForCreate = () => {
-                formEl?.reset();
+                if (formEl) {
+                    suppressNextResetCascade = true;
+                    formEl.reset();
+                }
                 currentRecordKey = '';
                 if (recordKeyInputEl) recordKeyInputEl.value = '';
                 if (recordModalTitleEl) recordModalTitleEl.textContent = `Create ${activeTableDisplay}`;
-                if (btnRecordResetEl) btnRecordResetEl.classList.remove('d-none');
+                if (btnRecordResetEl) btnRecordResetEl.classList.toggle('d-none', !canAdd);
                 if (btnRecordSubmitEl) {
-                    btnRecordSubmitEl.className = 'btn btn-primary';
+                    btnRecordSubmitEl.className = `btn btn-primary${canAdd ? '' : ' d-none'}`;
                     btnRecordSubmitEl.innerHTML = '<i class="bi bi-save me-1"></i> Save';
                 }
                 parentCascadeApi?.resetAllChildren();
@@ -1019,7 +1036,7 @@ else
                 columnDefs,
                 fkDisplayMaps,
                 pkColumn: pkColumnName,
-                canEdit: canSave && !!pkColumnName,
+                canEdit: canEdit && !!pkColumnName,
                 countBadge: '#recordsCountBadge',
                 emptyMessage: 'No records saved yet. Click Create above to add one.',
                 onEdit: async (rawRow, _rowIdx, btn) => {
@@ -1073,7 +1090,7 @@ else
                 const colName = col.columnName;
                 const displayName = col.displayName || colName;
                 const dt = (col.dataTypeName || '').trim().toUpperCase();
-                const isReq = !col.isNullable && !col.defaultValue;
+                const isReq = !!col.isRequired || (!col.isNullable && !col.defaultValue && (col.identityMode || 'NONE').toUpperCase() !== 'ALWAYS');
                 const inputId = `cs_${sec.id}_${colName}`;
 
                 if (col.isForeignKey) {
@@ -1102,7 +1119,7 @@ else
                 if (dt === 'BOOLEAN') {
                     return `
                         <div class="form-check form-switch mt-1">
-                            <input id="${esc(inputId)}" type="checkbox" class="form-check-input cs-field-input" data-col-name="${esc(colName)}" ${!canSave ? 'disabled' : ''} />
+                            <input id="${esc(inputId)}" type="checkbox" class="form-check-input cs-field-input" data-col-name="${esc(colName)}" ${col.isRequired ? 'required' : ''} ${!canSave ? 'disabled' : ''} />
                             <label class="form-check-label small" for="${esc(inputId)}">Yes</label>
                         </div>`;
                 }
@@ -1164,7 +1181,7 @@ else
                     c.toLowerCase() !== (sec.childFkColumnName || '').toLowerCase() &&
                     (!sec.filterColumnName || c.toLowerCase() !== sec.filterColumnName.toLowerCase()));
 
-                const uploadDropzoneHtml = (sec.supportsUpload && sec.allowAdd && canSave) ? `
+                const uploadDropzoneHtml = (sec.supportsUpload && sec.allowAdd && canAdd) ? `
                     <div class="border border-primary-subtle rounded bg-light p-3 mb-3">
                         <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
                             <div>
@@ -1191,7 +1208,7 @@ else
                                 <tr>
                                     ${visibleCols.map(c => `<th><code>${esc(c)}</code></th>`).join('')}
                                     ${sec.supportsUpload ? '<th>Attachments</th>' : ''}
-                                    ${canSave && (sec.allowEdit || sec.allowDelete || sec.supportsUpload) ? '<th class="text-end">Actions</th>' : ''}
+                                    ${(canEdit && sec.allowEdit) || (canDelete && sec.allowDelete) || (canSave && sec.supportsUpload) ? '<th class="text-end">Actions</th>' : ''}
                                 </tr>
                             </thead>
                             <tbody>
@@ -1210,7 +1227,7 @@ else
                                                 <i class="bi bi-file-earmark-arrow-down me-1"></i>${esc(a.originalFileName)}
                                             </a>
                                             <span class="text-muted">(${formatBytes(a.sizeBytes)})</span>
-                                            ${canSave && sec.allowDelete ? `<button type="button" class="btn-close ms-1 cs-btn-del-att" style="font-size: 0.6rem;" data-att-id="${esc(a.id)}" title="Delete file"></button>` : ''}
+                                            ${canDelete && sec.allowDelete ? `<button type="button" class="btn-close ms-1 cs-btn-del-att" style="font-size: 0.6rem;" data-att-id="${esc(a.id)}" title="Delete file"></button>` : ''}
                                         </span>`).join('');
 
                                     return `
@@ -1225,10 +1242,10 @@ else
                                                             <input type="file" class="d-none cs-row-file-input" data-child-key="${esc(rowPk)}" ${sec.allowMultipleFiles ? 'multiple' : ''} accept="${esc(sec.allowedExtensions || '')}" />
                                                         </label>` : ''}
                                                 </td>` : ''}
-                                            ${canSave && (sec.allowEdit || sec.allowDelete || sec.supportsUpload) ? `
+                                            ${(canEdit && sec.allowEdit) || (canDelete && sec.allowDelete) || (canSave && sec.supportsUpload) ? `
                                                 <td class="text-end text-nowrap">
-                                                    ${sec.allowEdit && rowPk ? `<button type="button" class="btn btn-outline-primary btn-sm py-0 me-1 cs-btn-edit-row" data-row-idx="${rIdx}">Edit</button>` : ''}
-                                                    ${sec.allowDelete && rowPk ? `<button type="button" class="btn btn-outline-danger btn-sm py-0 cs-btn-del-row" data-child-key="${esc(rowPk)}">Delete</button>` : ''}
+                                                    ${canEdit && sec.allowEdit && rowPk ? `<button type="button" class="btn btn-outline-primary btn-sm py-0 me-1 cs-btn-edit-row" data-row-idx="${rIdx}">Edit</button>` : ''}
+                                                    ${canDelete && sec.allowDelete && rowPk ? `<button type="button" class="btn btn-outline-danger btn-sm py-0 cs-btn-del-row" data-child-key="${esc(rowPk)}">Delete</button>` : ''}
                                                 </td>` : ''}
                                         </tr>`;
                                 }).join('')}
@@ -1236,7 +1253,7 @@ else
                         </table>
                     </div>`;
 
-                const inlineFormHtml = (canSave && (sec.allowAdd || sec.allowEdit)) ? `
+                const inlineFormHtml = ((canAdd && sec.allowAdd) || (canEdit && sec.allowEdit)) ? `
                     <form class="border rounded p-3 cs-row-form">
                         <input type="hidden" class="cs-edit-child-key" value="" />
                         <div class="d-flex align-items-center justify-content-between mb-2">
@@ -1248,7 +1265,7 @@ else
                                 <div class="col-md-4">
                                     <label class="form-label small mb-1">
                                         ${esc(col.displayName || col.columnName)}
-                                        ${!col.isNullable && !col.defaultValue ? '<span class="text-danger">*</span>' : ''}
+                                        ${(col.isRequired || (!col.isNullable && !col.defaultValue && (col.identityMode || 'NONE').toUpperCase() !== 'ALWAYS')) ? '<span class="text-danger">*</span>' : ''}
                                     </label>
                                     ${renderChildFieldInput(sec, col, sData.foreignKeyLookups)}
                                 </div>`).join('')}
@@ -1352,6 +1369,10 @@ else
 
                 root.querySelector('.cs-row-form')?.addEventListener('submit', async (e) => {
                     e.preventDefault();
+                    if (!e.currentTarget.checkValidity()) {
+                        e.currentTarget.reportValidity();
+                        return;
+                    }
                     const childKey = root.querySelector('.cs-edit-child-key')?.value?.trim() || null;
                     const values = {};
                     root.querySelectorAll('.cs-field-input').forEach(el => {

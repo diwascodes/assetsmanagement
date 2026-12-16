@@ -80,7 +80,11 @@ public sealed class PermissionClaimsTransformation(
                 AddActionClaims(row.CanDelete, PermissionAction.Delete);
 
                 MapWellKnownPermissions(subCode, row, claims);
-                MapWellKnownPermissions(modCode, row, claims);
+                if (!string.Equals(modCode, WabMenuCodes.WabStudio, StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(modCode, "WAB", StringComparison.OrdinalIgnoreCase))
+                {
+                    MapWellKnownPermissions(modCode, row, claims);
+                }
 
                 void AddActionClaims(bool allowed, string action)
                 {
@@ -172,6 +176,7 @@ public sealed class PermissionClaimsTransformation(
             case "WAB_STUDIO":
             case "WAB_META":
             case "WAB_METADATA":
+            case WabMenuCodes.TableDesigner:
                 if (row.CanView) claims.Add("wab.read");
                 if (row.CanAdd || row.CanEdit)
                 {

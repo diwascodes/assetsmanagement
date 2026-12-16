@@ -4,25 +4,6 @@ namespace Iats.Modules.Wab.Application;
 
 public sealed class WabMetadataCatalogService(IWabMetadataCatalogRepository repository) : IWabMetadataCatalogService
 {
-    public async Task<IReadOnlyList<WabEnvironmentDto>> GetEnvironmentsAsync(
-        bool activeOnly = true,
-        CancellationToken cancellationToken = default)
-    {
-        var items = await repository.GetEnvironmentsAsync(activeOnly, cancellationToken);
-        return items
-            .Select(e => new WabEnvironmentDto(
-                e.Id,
-                e.Code,
-                e.Name,
-                e.Description,
-                e.SortOrder,
-                e.IsProduction,
-                e.RequiresApproval,
-                e.BadgeCssClass,
-                e.IsActive))
-            .ToList();
-    }
-
     public async Task<IReadOnlyList<WabDataTypeDto>> GetDataTypesAsync(
         bool activeOnly = true,
         CancellationToken cancellationToken = default)

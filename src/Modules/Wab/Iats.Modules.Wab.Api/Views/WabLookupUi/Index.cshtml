@@ -8,7 +8,9 @@
     ViewData["Breadcrumb"] = "Lookup";
     ViewData["BreadcrumbController"] = "WabLookupUi";
 
-    var canSave = User.IsInRole("Admin") || User.HasPermission(WabPermissions.DesignTables);
+    var canAdd = Model.CanAdd;
+    var canEdit = Model.CanEdit;
+    var canSave = canAdd || canEdit;
     var jsonOpts = new JsonSerializerOptions(JsonSerializerDefaults.Web);
     var rowsJson = JsonSerializer.Serialize(Model.Records.Rows, jsonOpts);
     var gridColumnsJson = JsonSerializer.Serialize(Model.Records.Columns, jsonOpts);
@@ -81,9 +83,9 @@ else
                 <h5 class="card-title mb-0">
                     <i class="bi bi-table me-2"></i>@Model.ActiveTable.DisplayName
                 </h5>
-                <span id="lookupCountBadge" class="badge text-bg-secondary">@Model.Records.Rows.Count row(s)</span>
+               @*  <span id="lookupCountBadge" class="badge text-bg-secondary">@Model.Records.Rows.Count row(s)</span> *@
             </div>
-            @if (canSave && Model.FormFields.Count > 0)
+            @if (canAdd && Model.FormFields.Count > 0)
             {
                 <button type="button" id="btnOpenCreateLookupModal" class="btn btn-primary btn-sm ms-auto">
                     <i class="bi bi-plus-lg me-1"></i>Create
@@ -123,7 +125,7 @@ else
                             <div class="row g-3">
                                 @foreach (var col in Model.FormFields)
                                 {
-                                    var isRequired = !col.IsNullable && string.IsNullOrWhiteSpace(col.DefaultValue);
+                                    var isRequired = col.IsRequired || (!col.IsNullable && string.IsNullOrWhiteSpace(col.DefaultValue) && !string.Equals(col.IdentityMode, "ALWAYS", StringComparison.OrdinalIgnoreCase));
                                     var upperType = (col.DataTypeName ?? string.Empty).Trim().ToUpperInvariant();
                                     var fieldId = $"lkp_{col.ColumnName}";
 
@@ -172,7 +174,7 @@ else
                                         {
                                             <div class="form-check form-switch mt-1">
                                                 <input type="hidden" name="@col.ColumnName" value="false" />
-                                                <input id="@fieldId" name="@col.ColumnName" data-col-name="@col.ColumnName" type="checkbox" value="true" class="form-check-input lookup-field-input" @(!canSave ? "disabled" : "") />
+                                                <input id="@fieldId" name="@col.ColumnName" data-col-name="@col.ColumnName" type="checkbox" value="true" class="form-check-input lookup-field-input" @(col.IsRequired ? "required" : "") @(!canSave ? "disabled" : "") />
                                                 <label class="form-check-label" for="@fieldId">Yes / Enabled</label>
                                             </div>
                                         }
@@ -254,7 +256,8 @@ else
             const FK_DISPLAY_MAPS = @Html.Raw(fkDisplayMapsJson);
             const FORM_FIELDS = @Html.Raw(fieldsJson);
             const PK_COL = @Html.Raw(JsonSerializer.Serialize(Model.PrimaryKeyColumn, jsonOpts));
-            const CAN_EDIT = @(canSave ? "true" : "false") && !!PK_COL;
+            const CAN_ADD = @(canAdd ? "true" : "false");
+            const CAN_EDIT = @(canEdit ? "true" : "false") && !!PK_COL;
             const ACTIVE_TABLE_ID = '@(Model.ActiveTable?.Id.ToString() ?? string.Empty)';
             const ACTIVE_TABLE_DISPLAY = @Html.Raw(JsonSerializer.Serialize(Model.ActiveTable?.DisplayName ?? "Lookup", jsonOpts));
             const INSERT_URL = '@(Model.ActiveTable is not null ? Url.Action("InsertRecord", "WabLookupUi", new { tableId = Model.ActiveTable.Id }) : string.Empty)';
@@ -300,7 +303,7 @@ else
                 if (btnReset) btnReset.classList.remove('d-none');
                 if (btnSave) {
                     btnSave.setAttribute('formaction', INSERT_URL);
-                    btnSave.className = 'btn btn-primary';
+                    btnSave.className = `btn btn-primary${CAN_ADD ? '' : ' d-none'}`;
                     btnSave.innerHTML = '<i class="bi bi-save me-1"></i> Save';
                 }
                 document.querySelectorAll('.lookup-field-input').forEach(el => {
@@ -339,7 +342,7 @@ else
                     if (btnReset) btnReset.classList.add('d-none');
                     if (btnSave) {
                         btnSave.setAttribute('formaction', UPDATE_URL);
-                        btnSave.className = 'btn btn-success';
+                        btnSave.className = `btn btn-success${CAN_EDIT ? '' : ' d-none'}`;
                         btnSave.innerHTML = '<i class="bi bi-check2-square me-1"></i> Update';
                     }
 

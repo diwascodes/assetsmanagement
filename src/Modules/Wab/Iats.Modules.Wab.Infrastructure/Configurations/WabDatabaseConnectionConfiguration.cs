@@ -19,11 +19,6 @@ public sealed class WabDatabaseConnectionConfiguration : IEntityTypeConfiguratio
             .HasColumnType("uuid")
             .HasDefaultValueSql("gen_random_uuid()");
 
-        builder.Property(c => c.EnvironmentId)
-            .HasColumnName("environment_id")
-            .HasColumnType("uuid")
-            .IsRequired();
-
         builder.Property(c => c.ConnectionName)
             .HasColumnName("connection_name")
             .HasColumnType("character varying(100)")
@@ -114,14 +109,7 @@ public sealed class WabDatabaseConnectionConfiguration : IEntityTypeConfiguratio
             .HasColumnType("character varying(100)")
             .HasMaxLength(100);
 
-        builder.HasOne(c => c.Environment)
-            .WithMany(e => e.Connections)
-            .HasForeignKey(c => c.EnvironmentId)
-            .HasConstraintName("fk_wab_database_connection_environment_id")
-            .OnDelete(DeleteBehavior.Restrict);
-
         builder.HasIndex(c => c.ConnectionName, "uq_wab_database_connection_name").IsUnique();
-        builder.HasIndex(c => c.EnvironmentId, "ix_wab_database_connection_environment_id");
         builder.HasIndex(c => c.IsActive, "ix_wab_database_connection_is_active");
     }
 }

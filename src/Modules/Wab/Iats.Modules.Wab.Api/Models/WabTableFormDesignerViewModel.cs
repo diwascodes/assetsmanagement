@@ -12,4 +12,7 @@ public sealed record WabTableFormDesignerViewModel(
     string? PrimaryKeyColumn = null,
     string? SelectedRecordKey = null,
     WabParentRecordDetailDto? SelectedRecordDetail = null,
-    IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>? ForeignKeyDisplayMaps = null);
+    IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>? ForeignKeyDisplayMaps = null,
+    bool CanAdd = true,
+    bool CanEdit = true,
+    bool CanDelete = true);

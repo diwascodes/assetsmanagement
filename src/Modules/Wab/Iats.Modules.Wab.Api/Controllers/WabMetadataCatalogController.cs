@@ -11,15 +11,6 @@ namespace Iats.Modules.Wab.Api.Controllers;
 [Authorize(Policy = WabPermissions.Read)]
 public sealed class WabMetadataCatalogController(IWabMetadataCatalogService catalogService) : ControllerBase
 {
-    [HttpGet("environments")]
-    public async Task<IActionResult> GetEnvironments(
-        [FromQuery] bool activeOnly = true,
-        CancellationToken cancellationToken = default)
-    {
-        var environments = await catalogService.GetEnvironmentsAsync(activeOnly, cancellationToken);
-        return Ok(environments);
-    }
-
     [HttpGet("data-types")]
     public async Task<IActionResult> GetDataTypes(
         [FromQuery] bool activeOnly = true,

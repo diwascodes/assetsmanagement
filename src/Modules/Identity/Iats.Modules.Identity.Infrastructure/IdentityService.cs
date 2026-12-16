@@ -156,4 +156,104 @@ public sealed class IdentityService(
 
         return Result.Success();
     }
+
+    public async Task<IReadOnlyList<UserWithRolesDto>> GetUsersWithRolesAsync(CancellationToken cancellationToken = default)
+    {
+        var users = await dbContext.Users
+            .AsNoTracking()
+            .OrderBy(u => u.Email ?? u.UserName)
+            .Select(u => new { u.Id, Email = u.Email ?? string.Empty, UserName = u.UserName ?? string.Empty })
+            .ToListAsync(cancellationToken);
+
+        var userRoles = await (
+            from ur in dbContext.UserRoles.AsNoTracking()
+            join r in dbContext.Roles.AsNoTracking() on ur.RoleId equals r.Id
+            where r.Name != null
+            select new { ur.UserId, RoleName = r.Name! })
+            .ToListAsync(cancellationToken);
+
+        var rolesByUser = userRoles
+            .GroupBy(x => x.UserId)
+            .ToDictionary(
+                g => g.Key,
+                g => (IReadOnlyList<string>)g.Select(x => x.RoleName)
+                    .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+                    .ToList());
+
+        return users
+            .Select(u => new UserWithRolesDto(
+                u.Id,
+                u.Email,
+                u.UserName,
+                rolesByUser.TryGetValue(u.Id, out var assigned) ? assigned : []))
+            .ToList();
+    }
+
+    public async Task<Result> UpdateUserRolesAsync(
+        Guid userId,
+        IReadOnlyCollection<string> roleNames,
+        CancellationToken cancellationToken = default)
+    {
+        if (userId == Guid.Empty)
+            return Result.Failure(Error.Validation("Users.InvalidId", "Please select a valid user."));
+
+        var user = await userManager.FindByIdAsync(userId.ToString());
+        if (user is null)
+            return Result.Failure(Error.NotFound("Users.NotFound", $"User '{userId}' was not found."));
+
+        var allRoles = await roleManager.Roles
+            .AsNoTracking()
+            .Where(r => r.Name != null)
+            .Select(r => r.Name!)
+            .ToListAsync(cancellationToken);
+
+        var canonicalByName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var r in allRoles)
+            canonicalByName[r] = r;
+
+        var desiredRoles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var raw in roleNames ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+                continue;
+
+            var trimmed = raw.Trim();
+            if (!canonicalByName.TryGetValue(trimmed, out var canonical))
+            {
+                return Result.Failure(Error.Validation("Roles.NotFound", $"Role '{trimmed}' does not exist."));
+            }
+
+            desiredRoles.Add(canonical);
+        }
+
+        var currentRoles = await userManager.GetRolesAsync(user);
+        var currentSet = new HashSet<string>(currentRoles, StringComparer.OrdinalIgnoreCase);
+
+        var toRemove = currentRoles.Where(r => !desiredRoles.Contains(r)).ToList();
+        var toAdd = desiredRoles.Where(r => !currentSet.Contains(r)).ToList();
+
+        if (toRemove.Count > 0)
+        {
+            var removeRes = await userManager.RemoveFromRolesAsync(user, toRemove);
+            if (!removeRes.Succeeded)
+            {
+                return Result.Failure(Error.Validation(
+                    "Users.RemoveRolesFailed",
+                    string.Join(", ", removeRes.Errors.Select(e => e.Description))));
+            }
+        }
+
+        if (toAdd.Count > 0)
+        {
+            var addRes = await userManager.AddToRolesAsync(user, toAdd);
+            if (!addRes.Succeeded)
+            {
+                return Result.Failure(Error.Validation(
+                    "Users.AddRolesFailed",
+                    string.Join(", ", addRes.Errors.Select(e => e.Description))));
+            }
+        }
+
+        return Result.Success();
+    }
 }

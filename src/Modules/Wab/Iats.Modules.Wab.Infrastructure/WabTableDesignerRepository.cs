@@ -6,24 +6,14 @@ namespace Iats.Modules.Wab.Infrastructure;
 public sealed class WabTableDesignerRepository(WabDbContext dbContext) : IWabTableDesignerRepository
 {
     public async Task<IReadOnlyList<WabTable>> GetTablesAsync(
-        Guid? schemaId = null,
         CancellationToken cancellationToken = default)
     {
-        var query = dbContext.Tables
+        return await dbContext.Tables
             .AsNoTracking()
-            .Include(t => t.Schema)
-                .ThenInclude(s => s.Connection)
-                    .ThenInclude(c => c.Environment)
+            .Include(t => t.Connection)
             .Include(t => t.Columns)
                 .ThenInclude(c => c.DataType)
-            .AsQueryable();
-
-        if (schemaId.HasValue && schemaId.Value != Guid.Empty)
-            query = query.Where(t => t.SchemaId == schemaId.Value);
-
-        return await query
-            .OrderBy(t => t.Schema.SchemaName)
-            .ThenBy(t => t.TableName)
+            .OrderBy(t => t.TableName)
             .ToListAsync(cancellationToken);
     }
 
@@ -31,47 +21,39 @@ public sealed class WabTableDesignerRepository(WabDbContext dbContext) : IWabTab
         dbContext.Tables
             .AsNoTracking()
             .AsSplitQuery()
-            .Include(t => t.Schema)
-                .ThenInclude(s => s.Connection)
-                    .ThenInclude(c => c.Environment)
+            .Include(t => t.Connection)
             .Include(t => t.Columns)
                 .ThenInclude(c => c.DataType)
             .Include(t => t.ChildSections)
                 .ThenInclude(cs => cs.ChildTable)
-                    .ThenInclude(ct => ct.Schema)
+                    .ThenInclude(ct => ct.Connection)
             .Include(t => t.ChildSections)
                 .ThenInclude(cs => cs.ChildTable)
                     .ThenInclude(ct => ct.Columns)
                         .ThenInclude(c => c.DataType)
             .FirstOrDefaultAsync(t => t.Id == tableId, cancellationToken);
 
-    public Task<WabTable?> GetTableForUpdateAsync(Guid tableId, CancellationToken cancellationToken = default) =>
+    public Task<WabTable?> GetTableWithColumnsAsync(Guid tableId, CancellationToken cancellationToken = default) =>
         dbContext.Tables
-            .Include(t => t.Schema)
-                .ThenInclude(s => s.Connection)
-                    .ThenInclude(c => c.Environment)
+            .AsNoTracking()
+            .Include(t => t.Connection)
             .Include(t => t.Columns)
             .FirstOrDefaultAsync(t => t.Id == tableId, cancellationToken);
 
-    public Task<WabSchema?> GetSchemaWithConnectionAsync(Guid schemaId, CancellationToken cancellationToken = default) =>
-        dbContext.Schemas
-            .AsNoTracking()
-            .Include(s => s.Connection)
-                .ThenInclude(c => c.Environment)
-            .FirstOrDefaultAsync(s => s.Id == schemaId, cancellationToken);
+    public Task<WabTable?> GetTableForUpdateAsync(Guid tableId, CancellationToken cancellationToken = default) =>
+        dbContext.Tables
+            .Include(t => t.Connection)
+            .Include(t => t.Columns)
+            .FirstOrDefaultAsync(t => t.Id == tableId, cancellationToken);
 
-    public Task<WabSchema?> GetSchemaByNameWithConnectionAsync(string schemaName, CancellationToken cancellationToken = default)
-    {
-        var normalized = schemaName.Trim().ToLowerInvariant();
-        return dbContext.Schemas
+    public Task<WabDatabaseConnection?> GetDefaultConnectionAsync(CancellationToken cancellationToken = default) =>
+        dbContext.DatabaseConnections
             .AsNoTracking()
-            .Include(s => s.Connection)
-                .ThenInclude(c => c.Environment)
-            .FirstOrDefaultAsync(s => s.SchemaName.ToLower() == normalized, cancellationToken);
-    }
+            .Where(c => c.IsActive)
+            .OrderBy(c => c.CreatedAt)
+            .FirstOrDefaultAsync(cancellationToken);
 
     public Task<bool> TableExistsAsync(
-        Guid schemaId,
         string tableName,
         Guid? excludeTableId = null,
         CancellationToken cancellationToken = default)
@@ -79,7 +61,7 @@ public sealed class WabTableDesignerRepository(WabDbContext dbContext) : IWabTab
         var normalized = tableName.Trim().ToLowerInvariant();
         var query = dbContext.Tables
             .AsNoTracking()
-            .Where(t => t.SchemaId == schemaId && t.TableName.ToLower() == normalized);
+            .Where(t => t.TableName.ToLower() == normalized);
 
         if (excludeTableId.HasValue)
             query = query.Where(t => t.Id != excludeTableId.Value);
@@ -123,7 +105,7 @@ public sealed class WabTableDesignerRepository(WabDbContext dbContext) : IWabTab
             .AsNoTracking()
             .AsSplitQuery()
             .Include(cs => cs.ChildTable)
-                .ThenInclude(ct => ct.Schema)
+                .ThenInclude(ct => ct.Connection)
             .Include(cs => cs.ChildTable)
                 .ThenInclude(ct => ct.Columns)
                     .ThenInclude(c => c.DataType)
@@ -135,7 +117,7 @@ public sealed class WabTableDesignerRepository(WabDbContext dbContext) : IWabTab
     public Task<WabChildSection?> GetChildSectionAsync(Guid sectionId, CancellationToken cancellationToken = default) =>
         dbContext.ChildSections
             .Include(cs => cs.ChildTable)
-                .ThenInclude(ct => ct.Schema)
+                .ThenInclude(ct => ct.Connection)
             .FirstOrDefaultAsync(cs => cs.Id == sectionId, cancellationToken);
 
     public async Task AddChildSectionAsync(WabChildSection section, CancellationToken cancellationToken = default) =>

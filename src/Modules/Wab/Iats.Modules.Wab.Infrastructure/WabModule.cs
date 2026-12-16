@@ -32,15 +32,25 @@ public static class WabModule
 
         services.AddAuthorizationBuilder()
             .AddPolicy(WabPermissions.Read, policy => policy.RequireAssertion(ctx =>
-                ctx.User.IsInRole("Admin") || ctx.User.HasPermission(WabPermissions.Read)))
+                ctx.User.IsInRole("Admin")
+                || ctx.User.HasPermission(WabPermissions.Read)
+                || ctx.User.HasSubModulePermission(WabMenuCodes.WabStudio, WabMenuCodes.TableDesigner, PermissionAction.View)))
             .AddPolicy(WabPermissions.ManageSchemas, policy => policy.RequireAssertion(ctx =>
                 ctx.User.IsInRole("Admin") || ctx.User.HasPermission(WabPermissions.ManageSchemas)))
             .AddPolicy(WabPermissions.DesignTables, policy => policy.RequireAssertion(ctx =>
-                ctx.User.IsInRole("Admin") || ctx.User.HasPermission(WabPermissions.DesignTables)))
+                ctx.User.IsInRole("Admin")
+                || ctx.User.HasPermission(WabPermissions.DesignTables)
+                || ctx.User.HasSubModulePermission(WabMenuCodes.WabStudio, WabMenuCodes.TableDesigner, PermissionAction.Add)
+                || ctx.User.HasSubModulePermission(WabMenuCodes.WabStudio, WabMenuCodes.TableDesigner, PermissionAction.Edit)))
             .AddPolicy(WabPermissions.ManualEditSql, policy => policy.RequireAssertion(ctx =>
-                ctx.User.IsInRole("Admin") || ctx.User.HasPermission(WabPermissions.ManualEditSql)))
+                ctx.User.IsInRole("Admin")
+                || ctx.User.HasPermission(WabPermissions.ManualEditSql)
+                || ctx.User.HasSubModulePermission(WabMenuCodes.WabStudio, WabMenuCodes.TableDesigner, PermissionAction.Edit)))
             .AddPolicy(WabPermissions.ExecuteDdl, policy => policy.RequireAssertion(ctx =>
-                ctx.User.IsInRole("Admin") || ctx.User.HasPermission(WabPermissions.ExecuteDdl)))
+                ctx.User.IsInRole("Admin")
+                || ctx.User.HasPermission(WabPermissions.ExecuteDdl)
+                || ctx.User.HasSubModulePermission(WabMenuCodes.WabStudio, WabMenuCodes.TableDesigner, PermissionAction.Add)
+                || ctx.User.HasSubModulePermission(WabMenuCodes.WabStudio, WabMenuCodes.TableDesigner, PermissionAction.Edit)))
             .AddPolicy(WabPermissions.ManageSettings, policy => policy.RequireAssertion(ctx =>
                 ctx.User.IsInRole("Admin") || ctx.User.HasPermission(WabPermissions.ManageSettings)));
 

@@ -8,7 +8,6 @@ namespace Iats.Modules.Wab.Application;
 public sealed partial class WabTableDesignerService(
     IWabTableDesignerRepository repository,
     IPhysicalSchemaExecutor physicalSchemaExecutor,
-    IWabSchemaService? schemaService = null,
     IWabFileStorageService? fileStorage = null) : IWabTableDesignerService
 {
     [GeneratedRegex(@"^([a-z0-9_]+)\.([a-z0-9_]+)\(([^)]+)\)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
@@ -24,17 +23,14 @@ public sealed partial class WabTableDesignerService(
     };
 
     public async Task<IReadOnlyList<WabTableSummaryDto>> GetTablesAsync(
-        Guid? schemaId = null,
         CancellationToken cancellationToken = default)
     {
-        var tables = await repository.GetTablesAsync(schemaId, cancellationToken);
+        var tables = await repository.GetTablesAsync(cancellationToken);
         return tables
             .Select(t => new WabTableSummaryDto(
                 t.Id,
-                t.SchemaId,
-                t.Schema.SchemaName,
-                t.Schema.Connection.ConnectionName,
-                t.Schema.Connection.Environment.Code,
+                WabTable.DefaultSchemaName,
+                t.Connection?.ConnectionName ?? "Default",
                 t.TableName,
                 t.DisplayName,
                 t.ApplicationModule,
@@ -63,12 +59,12 @@ public sealed partial class WabTableDesignerService(
         Guid? excludeTableId = null,
         CancellationToken cancellationToken = default)
     {
-        var tables = await repository.GetTablesAsync(schemaId: null, cancellationToken);
+        var tables = await repository.GetTablesAsync(cancellationToken);
         var activeTable = excludeTableId.HasValue
             ? tables.FirstOrDefault(t => t.Id == excludeTableId.Value)
             : null;
         var activeQualifiedName = activeTable is not null
-            ? $"{activeTable.Schema.SchemaName}.{activeTable.TableName}"
+            ? $"{WabTable.DefaultSchemaName}.{activeTable.TableName}"
             : null;
 
         var merged = new Dictionary<string, WabReferenceTableOptionDto>(StringComparer.OrdinalIgnoreCase);
@@ -89,10 +85,10 @@ public sealed partial class WabTableDesignerService(
             if (targetCols.Count == 0)
                 continue;
 
-            var qualified = $"{t.Schema.SchemaName}.{t.TableName}";
+            var qualified = $"{WabTable.DefaultSchemaName}.{t.TableName}";
             merged[qualified] = new WabReferenceTableOptionDto(
                 t.Id,
-                t.Schema.SchemaName,
+                WabTable.DefaultSchemaName,
                 t.TableName,
                 t.DisplayName,
                 qualified,
@@ -100,7 +96,7 @@ public sealed partial class WabTableDesignerService(
         }
 
         var physicalTables = await physicalSchemaExecutor.GetPhysicalReferenceTablesAsync(
-            activeTable?.Schema.Connection,
+            activeTable?.Connection,
             cancellationToken) ?? [];
 
         foreach (var pt in physicalTables)
@@ -141,7 +137,7 @@ public sealed partial class WabTableDesignerService(
         if (contextTableId.HasValue && contextTableId.Value != Guid.Empty)
         {
             var table = await repository.GetTableDetailAsync(contextTableId.Value, cancellationToken);
-            connection = table?.Schema.Connection;
+            connection = table?.Connection;
         }
 
         return await physicalSchemaExecutor.GetReferenceSampleRowsAsync(
@@ -162,34 +158,41 @@ public sealed partial class WabTableDesignerService(
         if (tableId == Guid.Empty || string.IsNullOrWhiteSpace(columnName))
             return [];
 
-        var table = await repository.GetTableDetailAsync(tableId, cancellationToken);
-        if (table is null)
+        try
+        {
+            var table = await repository.GetTableWithColumnsAsync(tableId, cancellationToken);
+            if (table is null)
+                return [];
+
+            var targetCol = table.Columns.FirstOrDefault(c =>
+                c.IsActive &&
+                c.IsForeignKey &&
+                !string.IsNullOrWhiteSpace(c.FkReference) &&
+                string.Equals(c.ColumnName, columnName.Trim(), StringComparison.OrdinalIgnoreCase));
+
+            if (targetCol is null || !TryParseFkTarget(targetCol.FkReference, out var refSchema, out var refTable, out var refKeyCol))
+                return [];
+
+            var hasCascade = !string.IsNullOrWhiteSpace(targetCol.ParentColumnName) &&
+                             !string.IsNullOrWhiteSpace(targetCol.CascadeFilterColumn);
+
+            if (hasCascade && string.IsNullOrWhiteSpace(parentValue))
+                return [];
+
+            return await physicalSchemaExecutor.GetFilteredReferenceRowsAsync(
+                refSchema,
+                refTable,
+                refKeyCol,
+                hasCascade ? targetCol.CascadeFilterColumn : null,
+                hasCascade ? parentValue!.Trim() : null,
+                limit: 200,
+                table.Connection,
+                cancellationToken) ?? [];
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
             return [];
-
-        var targetCol = table.Columns.FirstOrDefault(c =>
-            c.IsActive &&
-            c.IsForeignKey &&
-            !string.IsNullOrWhiteSpace(c.FkReference) &&
-            string.Equals(c.ColumnName, columnName.Trim(), StringComparison.OrdinalIgnoreCase));
-
-        if (targetCol is null || !TryParseFkTarget(targetCol.FkReference, out var refSchema, out var refTable, out var refKeyCol))
-            return [];
-
-        var hasCascade = !string.IsNullOrWhiteSpace(targetCol.ParentColumnName) &&
-                         !string.IsNullOrWhiteSpace(targetCol.CascadeFilterColumn);
-
-        if (hasCascade && string.IsNullOrWhiteSpace(parentValue))
-            return [];
-
-        return await physicalSchemaExecutor.GetFilteredReferenceRowsAsync(
-            refSchema,
-            refTable,
-            refKeyCol,
-            hasCascade ? targetCol.CascadeFilterColumn : null,
-            hasCascade ? parentValue!.Trim() : null,
-            limit: 200,
-            table.Schema.Connection,
-            cancellationToken) ?? [];
+        }
     }
 
     public async Task<IReadOnlyList<WabCascadeColumnCandidateDto>> GetCascadeFilterCandidatesAsync(
@@ -209,19 +212,17 @@ public sealed partial class WabTableDesignerService(
         if (contextTableId.HasValue && contextTableId.Value != Guid.Empty)
         {
             var table = await repository.GetTableDetailAsync(contextTableId.Value, cancellationToken);
-            connection = table?.Schema.Connection;
+            connection = table?.Connection;
         }
 
         var safeSchema = targetSchemaName.Trim();
         var safeTable = targetTableName.Trim();
 
-        IReadOnlyList<string>? cols = connection is not null
-            ? await physicalSchemaExecutor.GetExistingTableColumnsAsync(connection, safeSchema, safeTable, cancellationToken)
-            : null;
+        IReadOnlyList<string>? cols = await physicalSchemaExecutor.GetExistingTableColumnsAsync(connection, safeSchema, safeTable, cancellationToken);
 
-        var allWabTables = await repository.GetTablesAsync(schemaId: null, cancellationToken);
+        var allWabTables = await repository.GetTablesAsync(cancellationToken);
         var wabTargetTable = allWabTables.FirstOrDefault(t =>
-            string.Equals(t.Schema.SchemaName, safeSchema, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(WabTable.DefaultSchemaName, safeSchema, StringComparison.OrdinalIgnoreCase) &&
             string.Equals(t.TableName, safeTable, StringComparison.OrdinalIgnoreCase));
 
         if (cols is null || cols.Count == 0)
@@ -306,22 +307,16 @@ public sealed partial class WabTableDesignerService(
         if (!TryResolveAssetCategory(request.IsLookup, request.AssetCategory, out var resolvedAssetCategory, out var assetCatErr))
             return Result.Failure<WabTableDetailDto>(assetCatErr!);
 
-        var schema = await ResolveSchemaAsync(request.SchemaId, createdBy, cancellationToken);
-        if (schema is null)
-            return Result.Failure<WabTableDetailDto>(Error.NotFound("wab.schema.not_found", "Selected schema was not found."));
-
-        if (schema.IsSystem)
-            return Result.Failure<WabTableDetailDto>(Error.Validation("wab.schema.system_protected", "Cannot create tables inside system schema."));
-
+        var defaultConn = await repository.GetDefaultConnectionAsync(cancellationToken);
         var applicationModule = string.IsNullOrWhiteSpace(request.ApplicationModule)
-            ? schema.ApplicationModule
+            ? "General"
             : request.ApplicationModule.Trim();
 
         var normalizedTable = request.TableName.Trim();
-        if (await repository.TableExistsAsync(schema.Id, normalizedTable, null, cancellationToken))
+        if (await repository.TableExistsAsync(normalizedTable, null, cancellationToken))
         {
             return Result.Failure<WabTableDetailDto>(
-                Error.Conflict("wab.table.duplicate", $"Table '{schema.SchemaName}.{normalizedTable}' already exists."));
+                Error.Conflict("wab.table.duplicate", $"Table '{WabTable.DefaultSchemaName}.{normalizedTable}' already exists."));
         }
 
         var dataTypes = await repository.GetDataTypesAsync(cancellationToken);
@@ -332,7 +327,6 @@ public sealed partial class WabTableDesignerService(
             ? request.TableType.Trim()
             : "Transactional";
         var table = new WabTable(
-            schema.Id,
             normalizedTable,
             request.DisplayName.Trim(),
             applicationModule,
@@ -344,7 +338,8 @@ public sealed partial class WabTableDesignerService(
             isActive: true,
             createdBy: createdBy,
             isLookup: request.IsLookup,
-            assetCategory: resolvedAssetCategory);
+            assetCategory: resolvedAssetCategory,
+            connectionId: defaultConn?.Id);
 
         var defaultPk = new WabColumn(
             table.Id,
@@ -394,27 +389,16 @@ public sealed partial class WabTableDesignerService(
         if (!TryResolveAssetCategory(request.IsLookup, request.AssetCategory, out var resolvedAssetCategory, out var assetCatErr))
             return Result.Failure<WabTableDetailDto>(assetCatErr!);
 
-        var targetSchemaId = request.SchemaId.HasValue && request.SchemaId.Value != Guid.Empty
-            ? request.SchemaId.Value
-            : table.SchemaId;
-
-        var targetSchema = await repository.GetSchemaWithConnectionAsync(targetSchemaId, cancellationToken);
-        if (targetSchema is null)
-            return Result.Failure<WabTableDetailDto>(Error.NotFound("wab.schema.not_found", "Selected schema was not found."));
-
-        if (targetSchema.IsSystem)
-            return Result.Failure<WabTableDetailDto>(Error.Validation("wab.schema.system_protected", "Cannot move table to system schema."));
-
         var applicationModule = string.IsNullOrWhiteSpace(request.ApplicationModule)
-            ? (string.IsNullOrWhiteSpace(table.ApplicationModule) ? targetSchema.ApplicationModule : table.ApplicationModule)
+            ? (string.IsNullOrWhiteSpace(table.ApplicationModule) ? "General" : table.ApplicationModule)
             : request.ApplicationModule.Trim();
 
         var normalizedTableName = request.TableName.Trim();
-        var duplicateTable = await repository.TableExistsAsync(targetSchema.Id, normalizedTableName, table.Id, cancellationToken);
+        var duplicateTable = await repository.TableExistsAsync(normalizedTableName, table.Id, cancellationToken);
         if (duplicateTable)
         {
             return Result.Failure<WabTableDetailDto>(
-                Error.Conflict("wab.table.duplicate", $"Table '{targetSchema.SchemaName}.{normalizedTableName}' already exists."));
+                Error.Conflict("wab.table.duplicate", $"Table '{WabTable.DefaultSchemaName}.{normalizedTableName}' already exists."));
         }
 
         var dataTypes = await repository.GetDataTypesAsync(cancellationToken);
@@ -442,9 +426,10 @@ public sealed partial class WabTableDesignerService(
                 c.IsActive);
         }).ToList();
 
+        var connectionName = table.Connection?.ConnectionName ?? "Default";
         var validation = WabPostgreSqlDdlGenerator.ValidateAndGenerateDdl(
-            targetSchema.SchemaName,
-            targetSchema.Connection.ConnectionName,
+            WabTable.DefaultSchemaName,
+            connectionName,
             normalizedTableName,
             applicationModule,
             request.Description,
@@ -468,7 +453,7 @@ public sealed partial class WabTableDesignerService(
 
         if (string.Equals(table.Status, "Draft", StringComparison.OrdinalIgnoreCase))
         {
-            table.RenameAndMoveSchema(targetSchema.Id, normalizedTableName, updatedBy);
+            table.Rename(normalizedTableName, updatedBy);
         }
 
         var nextTableType = !string.IsNullOrWhiteSpace(request.TableType) && AllowedTableTypes.Contains(request.TableType)
@@ -555,7 +540,8 @@ public sealed partial class WabTableDesignerService(
                 parentColumnName: parentCol,
                 cascadeFilterColumn: filterCol,
                 isJsonAttachment: isJsonAttachment,
-                jsonAttachmentTypes: jsonAttachmentTypes));
+                jsonAttachmentTypes: jsonAttachmentTypes,
+                isRequired: c.IsRequired && !string.Equals(identityMode, WabIdentityModes.Always, StringComparison.OrdinalIgnoreCase)));
         }
 
         await repository.ReplaceColumnsAsync(table, newColumns, cancellationToken);
@@ -597,19 +583,20 @@ public sealed partial class WabTableDesignerService(
 
         string sqlToExecute;
         string successMessage;
+        var connLabel = table.Connection?.ConnectionName ?? "Default";
 
         if (string.IsNullOrWhiteSpace(manualSql))
         {
             var existingCols = await physicalSchemaExecutor.GetExistingTableColumnsAsync(
-                table.Schema.Connection,
-                table.Schema.SchemaName,
+                table.Connection,
+                WabTable.DefaultSchemaName,
                 table.TableName,
                 cancellationToken);
 
             if (existingCols is not null)
             {
                 var (alterSql, addedCount) = WabPostgreSqlDdlGenerator.BuildAlterAddMissingColumnsDdl(
-                    table.Schema.SchemaName,
+                    WabTable.DefaultSchemaName,
                     table.TableName,
                     table.Description,
                     detail.Columns,
@@ -622,35 +609,35 @@ public sealed partial class WabTableDesignerService(
 
                     return Result.Success(new ExecuteWabTableDdlResultDto(
                         table.Id,
-                        table.Schema.SchemaName,
+                        WabTable.DefaultSchemaName,
                         table.TableName,
                         table.Status,
                         string.Empty,
-                        $"Table '{table.Schema.SchemaName}.{table.TableName}' already exists on '{table.Schema.Connection.ConnectionName}' and all active columns are already in sync."));
+                        $"Table '{WabTable.DefaultSchemaName}.{table.TableName}' already exists on '{connLabel}' and all active columns are already in sync."));
                 }
 
                 sqlToExecute = alterSql;
                 successMessage =
-                    $"Updated existing table '{table.Schema.SchemaName}.{table.TableName}' on '{table.Schema.Connection.ConnectionName}' (added {addedCount} new column(s)).";
+                    $"Updated existing table '{WabTable.DefaultSchemaName}.{table.TableName}' on '{connLabel}' (added {addedCount} new column(s)).";
             }
             else
             {
                 sqlToExecute = detail.Validation.GeneratedDdl;
                 successMessage =
-                    $"Executed DDL on '{table.Schema.Connection.ConnectionName}' and created '{table.Schema.SchemaName}.{table.TableName}'.";
+                    $"Executed DDL on '{connLabel}' and created '{WabTable.DefaultSchemaName}.{table.TableName}'.";
             }
         }
         else
         {
             sqlToExecute = manualSql.Trim();
             successMessage =
-                $"Executed DDL on '{table.Schema.Connection.ConnectionName}' and created '{table.Schema.SchemaName}.{table.TableName}'.";
+                $"Executed DDL on '{connLabel}' and created '{WabTable.DefaultSchemaName}.{table.TableName}'.";
         }
 
         var execResult = await physicalSchemaExecutor.ExecuteDdlAsync(
-            table.Schema.Connection,
+            table.Connection,
             sqlToExecute,
-            ensureSchemaName: table.Schema.SchemaName,
+            ensureSchemaName: WabTable.DefaultSchemaName,
             cancellationToken);
 
         if (execResult.IsFailure)
@@ -661,7 +648,7 @@ public sealed partial class WabTableDesignerService(
 
         return Result.Success(new ExecuteWabTableDdlResultDto(
             table.Id,
-            table.Schema.SchemaName,
+            WabTable.DefaultSchemaName,
             table.TableName,
             table.Status,
             sqlToExecute,
@@ -689,10 +676,13 @@ public sealed partial class WabTableDesignerService(
         if (displayCols.Count == 0)
             displayCols = orderedCols.Select(c => c.ColumnName).ToList();
 
-        var pkCol = orderedCols.FirstOrDefault(c => c.IsPrimaryKey)?.ColumnName;
+        var pkCol = orderedCols
+            .Where(c => c.IsPrimaryKey)
+            .OrderByDescending(c => !string.Equals(c.IdentityMode, WabIdentityModes.None, StringComparison.OrdinalIgnoreCase))
+            .FirstOrDefault()?.ColumnName;
         return await physicalSchemaExecutor.GetTableRecordsAsync(
-            table.Schema.Connection,
-            table.Schema.SchemaName,
+            table.Connection,
+            WabTable.DefaultSchemaName,
             table.TableName,
             displayCols,
             pkCol,
@@ -718,11 +708,14 @@ public sealed partial class WabTableDesignerService(
             .ToList();
 
         var allActiveCols = orderedCols.Select(c => c.ColumnName).ToList();
-        var pkCol = orderedCols.FirstOrDefault(c => c.IsPrimaryKey)?.ColumnName;
+        var pkCol = orderedCols
+            .Where(c => c.IsPrimaryKey)
+            .OrderByDescending(c => !string.Equals(c.IdentityMode, WabIdentityModes.None, StringComparison.OrdinalIgnoreCase))
+            .FirstOrDefault()?.ColumnName;
 
         return await physicalSchemaExecutor.GetTableRecordsAsync(
-            table.Schema.Connection,
-            table.Schema.SchemaName,
+            table.Connection,
+            WabTable.DefaultSchemaName,
             table.TableName,
             allActiveCols,
             pkCol,
@@ -742,7 +735,7 @@ public sealed partial class WabTableDesignerService(
         if (!string.Equals(table.Status, "Created", StringComparison.OrdinalIgnoreCase))
         {
             return Result.Failure<SaveWabTableRecordResultDto>(
-                Error.Validation("wab.table.not_created", $"Table '{table.Schema.SchemaName}.{table.TableName}' must be generated in PostgreSQL before updating data."));
+                Error.Validation("wab.table.not_created", $"Table '{WabTable.DefaultSchemaName}.{table.TableName}' must be generated in PostgreSQL before updating data."));
         }
 
         var dataTypes = await repository.GetDataTypesAsync(cancellationToken);
@@ -750,8 +743,8 @@ public sealed partial class WabTableDesignerService(
         var detail = MapToDetailDto(table, byId, duplicateExists: false);
 
         var activeCols = detail.Columns.Where(c => c.IsActive).ToList();
-        var pkCols = activeCols.Where(c => c.IsPrimaryKey).ToList();
-        if (pkCols.Count != 1)
+        var pkCol = ResolveRowPrimaryKeyColumn(activeCols);
+        if (pkCol is null)
         {
             return Result.Failure<SaveWabTableRecordResultDto>(
                 Error.Validation("wab.record.single_pk_required", "Updating records requires a table with a single primary key column."));
@@ -762,8 +755,6 @@ public sealed partial class WabTableDesignerService(
             return Result.Failure<SaveWabTableRecordResultDto>(
                 Error.Validation("wab.record.key_required", "Primary key value is required to update a record."));
         }
-
-        var pkCol = pkCols[0];
         var formCols = activeCols
             .Where(c => c.InForm && !string.Equals(c.IdentityMode, WabIdentityModes.Always, StringComparison.OrdinalIgnoreCase))
             .ToList();
@@ -795,8 +786,7 @@ public sealed partial class WabTableDesignerService(
             submitted.TryGetValue(col.ColumnName, out var rawVal);
             var hasValue = !string.IsNullOrWhiteSpace(rawVal);
 
-            if (!hasValue && !col.IsNullable && string.IsNullOrWhiteSpace(col.DefaultValue) &&
-                string.Equals(col.IdentityMode, WabIdentityModes.None, StringComparison.OrdinalIgnoreCase))
+            if (!hasValue && IsColumnEffectivelyRequired(col))
             {
                 return Result.Failure<SaveWabTableRecordResultDto>(
                     Error.Validation("wab.record.required_field", $"Field '{col.DisplayName}' is required."));
@@ -811,8 +801,8 @@ public sealed partial class WabTableDesignerService(
 
         var returnCols = activeCols.Select(c => c.ColumnName).ToList();
         var updateResult = await physicalSchemaExecutor.UpdateTableRecordAsync(
-            table.Schema.Connection,
-            table.Schema.SchemaName,
+            table.Connection,
+            WabTable.DefaultSchemaName,
             table.TableName,
             pkCol,
             request.KeyValue.Trim(),
@@ -826,7 +816,7 @@ public sealed partial class WabTableDesignerService(
         await ReassignPendingJsonAttachmentsAsync(activeCols, submitted, updateResult.Value, cancellationToken);
 
         return Result.Success(new SaveWabTableRecordResultDto(
-            $"Updated record in '{table.Schema.SchemaName}.{table.TableName}'.",
+            $"Updated record in '{WabTable.DefaultSchemaName}.{table.TableName}'.",
             updateResult.Value));
     }
 
@@ -842,7 +832,7 @@ public sealed partial class WabTableDesignerService(
         if (!string.Equals(table.Status, "Created", StringComparison.OrdinalIgnoreCase))
         {
             return Result.Failure<SaveWabTableRecordResultDto>(
-                Error.Validation("wab.table.not_created", $"Table '{table.Schema.SchemaName}.{table.TableName}' must be generated in PostgreSQL before inserting data."));
+                Error.Validation("wab.table.not_created", $"Table '{WabTable.DefaultSchemaName}.{table.TableName}' must be generated in PostgreSQL before inserting data."));
         }
 
         var dataTypes = await repository.GetDataTypesAsync(cancellationToken);
@@ -862,14 +852,13 @@ public sealed partial class WabTableDesignerService(
             submitted.TryGetValue(col.ColumnName, out var rawVal);
             var hasValue = !string.IsNullOrWhiteSpace(rawVal);
 
-            if (!hasValue && !col.IsNullable && string.IsNullOrWhiteSpace(col.DefaultValue) &&
-                string.Equals(col.IdentityMode, WabIdentityModes.None, StringComparison.OrdinalIgnoreCase))
+            if (!hasValue && IsColumnEffectivelyRequired(col))
             {
                 return Result.Failure<SaveWabTableRecordResultDto>(
                     Error.Validation("wab.record.required_field", $"Field '{col.DisplayName}' is required."));
             }
 
-            if (!hasValue && (!string.IsNullOrWhiteSpace(col.DefaultValue) || !string.Equals(col.IdentityMode, WabIdentityModes.None, StringComparison.OrdinalIgnoreCase)))
+            if (!hasValue && !col.IsRequired && (!string.IsNullOrWhiteSpace(col.DefaultValue) || !string.Equals(col.IdentityMode, WabIdentityModes.None, StringComparison.OrdinalIgnoreCase)))
                 continue;
 
             valuesToInsert.Add((col, rawVal));
@@ -881,8 +870,8 @@ public sealed partial class WabTableDesignerService(
 
         var returnCols = activeCols.Select(c => c.ColumnName).ToList();
         var insertResult = await physicalSchemaExecutor.InsertTableRecordAsync(
-            table.Schema.Connection,
-            table.Schema.SchemaName,
+            table.Connection,
+            WabTable.DefaultSchemaName,
             table.TableName,
             valuesToInsert,
             returnCols,
@@ -894,7 +883,7 @@ public sealed partial class WabTableDesignerService(
         await ReassignPendingJsonAttachmentsAsync(activeCols, submitted, insertResult.Value, cancellationToken);
 
         return Result.Success(new SaveWabTableRecordResultDto(
-            $"Saved record into '{table.Schema.SchemaName}.{table.TableName}'.",
+            $"Saved record into '{WabTable.DefaultSchemaName}.{table.TableName}'.",
             insertResult.Value));
     }
 
@@ -938,7 +927,8 @@ public sealed partial class WabTableDesignerService(
                 c.ParentColumnName,
                 c.CascadeFilterColumn,
                 c.IsJsonAttachment,
-                c.JsonAttachmentTypes);
+                c.JsonAttachmentTypes,
+                c.IsRequired);
         }).ToList();
 
         var validationInput = orderedCols.Select(c =>
@@ -962,8 +952,8 @@ public sealed partial class WabTableDesignerService(
         }).ToList();
 
         var validation = WabPostgreSqlDdlGenerator.ValidateAndGenerateDdl(
-            table.Schema.SchemaName,
-            table.Schema.Connection.ConnectionName,
+            WabTable.DefaultSchemaName,
+            table.Connection?.ConnectionName ?? "Default",
             table.TableName,
             table.ApplicationModule,
             table.Description,
@@ -980,11 +970,9 @@ public sealed partial class WabTableDesignerService(
 
         return new WabTableDetailDto(
             table.Id,
-            table.SchemaId,
-            table.Schema.SchemaName,
-            table.Schema.ConnectionId,
-            table.Schema.Connection.ConnectionName,
-            table.Schema.Connection.Environment.Code,
+            WabTable.DefaultSchemaName,
+            table.ConnectionId,
+            table.Connection?.ConnectionName ?? "Default",
             table.TableName,
             table.DisplayName,
             table.ApplicationModule,
@@ -1096,7 +1084,7 @@ public sealed partial class WabTableDesignerService(
             cs.Id,
             cs.ParentTableId,
             cs.ChildTableId,
-            childTable?.Schema?.SchemaName ?? "public",
+            WabTable.DefaultSchemaName,
             childTable?.TableName ?? string.Empty,
             childTable?.DisplayName ?? string.Empty,
             childTable?.Status ?? "Draft",
@@ -1115,28 +1103,6 @@ public sealed partial class WabTableDesignerService(
             childFormFields,
             cs.FilterColumnName,
             cs.FilterValue);
-    }
-
-    private async Task<WabSchema?> ResolveSchemaAsync(
-        Guid? schemaId,
-        string? createdBy,
-        CancellationToken cancellationToken)
-    {
-        if (schemaId.HasValue && schemaId.Value != Guid.Empty)
-            return await repository.GetSchemaWithConnectionAsync(schemaId.Value, cancellationToken);
-
-        if (schemaService is not null)
-        {
-            var ensured = await schemaService.EnsurePublicSchemaAsync(createdBy, cancellationToken);
-            if (ensured is { IsSuccess: true })
-            {
-                var loaded = await repository.GetSchemaWithConnectionAsync(ensured.Value.Id, cancellationToken);
-                if (loaded is not null)
-                    return loaded;
-            }
-        }
-
-        return await repository.GetSchemaByNameWithConnectionAsync("public", cancellationToken);
     }
 
     private static bool TryParseFkTarget(
@@ -1259,7 +1225,7 @@ public sealed partial class WabTableDesignerService(
                 childVal.Trim(),
                 col.CascadeFilterColumn,
                 parentVal.Trim(),
-                table.Schema.Connection,
+                table.Connection,
                 cancellationToken);
 
             if (matched == false)
@@ -1281,7 +1247,7 @@ public sealed partial class WabTableDesignerService(
         if (parentTable is null)
             return [];
 
-        var allTables = await repository.GetTablesAsync(schemaId: null, cancellationToken);
+        var allTables = await repository.GetTablesAsync(cancellationToken);
         var candidates = new List<WabChildSectionCandidateDto>();
 
         foreach (var candidate in allTables.Where(t => t.Id != parentTableId && t.IsActive))
@@ -1291,7 +1257,7 @@ public sealed partial class WabTableDesignerService(
                 if (!TryParseFkTarget(col.FkReference, out var targetSchema, out var targetTable, out var targetKeyCol))
                     continue;
 
-                if (string.Equals(targetSchema, parentTable.Schema.SchemaName, StringComparison.OrdinalIgnoreCase) &&
+                if (string.Equals(targetSchema, WabTable.DefaultSchemaName, StringComparison.OrdinalIgnoreCase) &&
                     string.Equals(targetTable, parentTable.TableName, StringComparison.OrdinalIgnoreCase))
                 {
                     var filterCols = candidate.Columns
@@ -1310,7 +1276,7 @@ public sealed partial class WabTableDesignerService(
 
                     candidates.Add(new WabChildSectionCandidateDto(
                         candidate.Id,
-                        candidate.Schema.SchemaName,
+                        WabTable.DefaultSchemaName,
                         candidate.TableName,
                         candidate.DisplayName,
                         candidate.Status,
@@ -1361,12 +1327,12 @@ public sealed partial class WabTableDesignerService(
 
         if (fkCol is null ||
             !TryParseFkTarget(fkCol.FkReference, out var targetSchema, out var targetTable, out _) ||
-            !string.Equals(targetSchema, parentTable.Schema.SchemaName, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(targetSchema, WabTable.DefaultSchemaName, StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(targetTable, parentTable.TableName, StringComparison.OrdinalIgnoreCase))
         {
             return Result.Failure<WabChildSectionDto>(Error.Validation(
                 "wab.child_section.fk_mismatch",
-                $"Column '{request.ChildFkColumnName}' on '{childTable.Schema.SchemaName}.{childTable.TableName}' must be a foreign key referencing '{parentTable.Schema.SchemaName}.{parentTable.TableName}'."));
+                $"Column '{request.ChildFkColumnName}' on '{WabTable.DefaultSchemaName}.{childTable.TableName}' must be a foreign key referencing '{WabTable.DefaultSchemaName}.{parentTable.TableName}'."));
         }
 
         var filterColName = string.IsNullOrWhiteSpace(request.FilterColumnName) ? null : request.FilterColumnName.Trim();
@@ -1393,7 +1359,7 @@ public sealed partial class WabTableDesignerService(
             {
                 return Result.Failure<WabChildSectionDto>(Error.Validation(
                     "wab.child_section.filter_col_not_found",
-                    $"Filter Column '{filterColName}' was not found on '{childTable.Schema.SchemaName}.{childTable.TableName}'."));
+                    $"Filter Column '{filterColName}' was not found on '{WabTable.DefaultSchemaName}.{childTable.TableName}'."));
             }
 
             filterColName = filterColMeta.ColumnName;
@@ -1519,15 +1485,13 @@ public sealed partial class WabTableDesignerService(
         var parentDetail = MapToDetailDto(parentTable, byId, duplicateExists: false);
 
         var parentActiveCols = parentDetail.Columns.Where(c => c.IsActive).ToList();
-        var parentPkCols = parentActiveCols.Where(c => c.IsPrimaryKey).ToList();
-        if (parentPkCols.Count != 1)
+        var parentPk = ResolveRowPrimaryKeyColumn(parentActiveCols);
+        if (parentPk is null)
             return Result.Failure<WabParentRecordDetailDto>(Error.Validation("wab.record.single_pk_required", "Loading record details requires a single primary key column."));
-
-        var parentPk = parentPkCols[0];
         var parentAllColNames = parentActiveCols.Select(c => c.ColumnName).ToList();
         var parentQuery = await physicalSchemaExecutor.GetFilteredTableRecordsAsync(
-            parentTable.Schema.Connection,
-            parentTable.Schema.SchemaName,
+            parentTable.Connection,
+            WabTable.DefaultSchemaName,
             parentTable.TableName,
             parentAllColNames,
             parentPk,
@@ -1577,8 +1541,8 @@ public sealed partial class WabTableDesignerService(
 
             var childColNames = childActiveCols.Select(c => c.ColumnName).ToList();
             var childRecordsRes = await physicalSchemaExecutor.GetMultiFilteredTableRecordsAsync(
-                childTable.Schema.Connection,
-                childTable.Schema.SchemaName,
+                childTable.Connection,
+                WabTable.DefaultSchemaName,
                 childTable.TableName,
                 childColNames,
                 filters,
@@ -1722,8 +1686,8 @@ public sealed partial class WabTableDesignerService(
         }
 
         var delResult = await physicalSchemaExecutor.DeleteTableRecordAsync(
-            childTable.Schema.Connection,
-            childTable.Schema.SchemaName,
+            childTable.Connection,
+            WabTable.DefaultSchemaName,
             childTable.TableName,
             childPk,
             childKeyValue.Trim(),
@@ -1807,7 +1771,7 @@ public sealed partial class WabTableDesignerService(
                 if (stored.IsFailure)
                     return Result.Failure<IReadOnlyList<WabRecordAttachmentDto>>(stored.Error);
 
-                var qualifiedChildTable = $"{childTable.Schema.SchemaName}.{childTable.TableName}";
+                var qualifiedChildTable = $"{WabTable.DefaultSchemaName}.{childTable.TableName}";
                 var docType = !string.IsNullOrWhiteSpace(section.FilterValue)
                     ? section.FilterValue.Trim()
                     : section.SectionTitle;
@@ -1864,8 +1828,8 @@ public sealed partial class WabTableDesignerService(
                 if (stored.IsFailure)
                 {
                     await physicalSchemaExecutor.DeleteTableRecordAsync(
-                        childTable.Schema.Connection,
-                        childTable.Schema.SchemaName,
+                        childTable.Connection,
+                        WabTable.DefaultSchemaName,
                         childTable.TableName,
                         childPk,
                         newKey,
@@ -1873,7 +1837,7 @@ public sealed partial class WabTableDesignerService(
                     return Result.Failure<IReadOnlyList<WabRecordAttachmentDto>>(stored.Error);
                 }
 
-                var qualifiedChildTable = $"{childTable.Schema.SchemaName}.{childTable.TableName}";
+                var qualifiedChildTable = $"{WabTable.DefaultSchemaName}.{childTable.TableName}";
                 var docType = !string.IsNullOrWhiteSpace(section.FilterValue)
                     ? section.FilterValue.Trim()
                     : section.SectionTitle;
@@ -1948,7 +1912,7 @@ public sealed partial class WabTableDesignerService(
             return Result.Failure<IReadOnlyList<WabJsonAttachmentItemDto>>(Error.Validation("wab.upload.too_many_files", $"At most {maxFiles.Value} file(s) can be uploaded at once."));
 
         var effectiveKey = string.IsNullOrWhiteSpace(recordKey) ? "pending" : recordKey.Trim();
-        var qualifiedTable = $"{table.Schema.SchemaName}.{table.TableName}";
+        var qualifiedTable = $"{WabTable.DefaultSchemaName}.{table.TableName}";
         var items = new List<WabJsonAttachmentItemDto>(files.Count);
         var trimmedName = string.IsNullOrWhiteSpace(name) ? null : name.Trim();
         var trimmedDesc = string.IsNullOrWhiteSpace(description) ? string.Empty : description.Trim();
@@ -2021,6 +1985,14 @@ public sealed partial class WabTableDesignerService(
         return Result.Success((MapAttachmentDto(att), streamResult.Value));
     }
 
+    public async Task<WabRecordAttachmentDto?> GetAttachmentMetadataAsync(
+        Guid attachmentId,
+        CancellationToken cancellationToken = default)
+    {
+        var att = await repository.GetRecordAttachmentByIdAsync(attachmentId, cancellationToken);
+        return att is null ? null : MapAttachmentDto(att);
+    }
+
     public async Task<Result> DeleteAttachmentAsync(
         Guid attachmentId,
         CancellationToken cancellationToken = default)
@@ -2064,8 +2036,8 @@ public sealed partial class WabTableDesignerService(
         }
 
         var res = await physicalSchemaExecutor.GetFilteredTableRecordsAsync(
-            childTable.Schema.Connection,
-            childTable.Schema.SchemaName,
+            childTable.Connection,
+            WabTable.DefaultSchemaName,
             childTable.TableName,
             selectCols,
             childPk,
@@ -2164,7 +2136,7 @@ public sealed partial class WabTableDesignerService(
         IReadOnlyDictionary<string, string?> savedRow,
         CancellationToken cancellationToken)
     {
-        var pkCol = activeCols.FirstOrDefault(c => c.IsPrimaryKey)?.ColumnName;
+        var pkCol = ResolveRowPrimaryKeyColumn(activeCols)?.ColumnName;
         if (string.IsNullOrWhiteSpace(pkCol) ||
             !savedRow.TryGetValue(pkCol, out var newKey) ||
             string.IsNullOrWhiteSpace(newKey))
@@ -2312,6 +2284,30 @@ public sealed partial class WabTableDesignerService(
         return (defaultExts, defaultMaxMb, true, null);
     }
 
+    private static WabColumnDto? ResolveRowPrimaryKeyColumn(IReadOnlyList<WabColumnDto> activeCols)
+    {
+        var pkCols = activeCols.Where(c => c.IsPrimaryKey).ToList();
+        if (pkCols.Count == 1)
+            return pkCols[0];
+
+        if (pkCols.Count > 1)
+        {
+            var identityPks = pkCols
+                .Where(c => !string.Equals(c.IdentityMode, WabIdentityModes.None, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (identityPks.Count == 1)
+                return identityPks[0];
+        }
+
+        return null;
+    }
+
+    private static bool IsColumnEffectivelyRequired(WabColumnDto col) =>
+        (col.IsRequired && !string.Equals(col.IdentityMode, WabIdentityModes.Always, StringComparison.OrdinalIgnoreCase)) ||
+        (!col.IsNullable &&
+         string.IsNullOrWhiteSpace(col.DefaultValue) &&
+         string.Equals(col.IdentityMode, WabIdentityModes.None, StringComparison.OrdinalIgnoreCase));
+
     private static string NormalizeJsonGroupKey(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw))
@@ -2337,4 +2333,67 @@ public sealed partial class WabTableDesignerService(
             a.CreatedAt,
             a.TableName,
             a.DocumentType);
+
+    public async Task<WabDashboardAssetSummaryDto> GetDashboardAssetSummaryAsync(CancellationToken cancellationToken = default)
+    {
+        var tables = await repository.GetTablesAsync(cancellationToken);
+        var createdMainTables = tables
+            .Where(t => !t.IsLookup && string.Equals(t.Status, "Created", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(t => string.IsNullOrWhiteSpace(t.DisplayName) ? t.TableName : t.DisplayName, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var itAssetTables = new List<WabAssetTableCountDto>();
+        var nonItAssetTables = new List<WabAssetTableCountDto>();
+        long itTotal = 0;
+        long nonItTotal = 0;
+        int failedCount = 0;
+
+        foreach (var table in createdMainTables)
+        {
+            var isItAsset = string.Equals(table.AssetCategory, WabAssetCategories.ItAssets, StringComparison.OrdinalIgnoreCase);
+            var isNonItAsset = string.Equals(table.AssetCategory, WabAssetCategories.NonItAssets, StringComparison.OrdinalIgnoreCase);
+            if (!isItAsset && !isNonItAsset)
+                continue;
+
+            var countResult = await physicalSchemaExecutor.GetTableRecordCountAsync(
+                table.Connection,
+                WabTable.DefaultSchemaName,
+                table.TableName,
+                cancellationToken);
+
+            long count = 0;
+            if (countResult.IsSuccess)
+                count = countResult.Value;
+            else
+                failedCount++;
+
+            var displayName = string.IsNullOrWhiteSpace(table.DisplayName) ? table.TableName : table.DisplayName;
+            var item = new WabAssetTableCountDto(
+                table.Id,
+                table.TableName,
+                displayName,
+                isItAsset ? WabAssetCategories.ItAssets : WabAssetCategories.NonItAssets,
+                count);
+
+            if (isItAsset)
+            {
+                itAssetTables.Add(item);
+                itTotal += count;
+            }
+            else
+            {
+                nonItAssetTables.Add(item);
+                nonItTotal += count;
+            }
+        }
+
+        return new WabDashboardAssetSummaryDto(
+            itTotal,
+            itAssetTables.Count,
+            nonItTotal,
+            nonItAssetTables.Count,
+            itAssetTables,
+            nonItAssetTables,
+            failedCount);
+    }
 }

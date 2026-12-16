@@ -11,7 +11,8 @@ namespace Iats.Modules.Identity.Api.Controllers;
 public sealed class ModulesController(
     IModuleService moduleService,
     IIdentityService identityService,
-    IPermissionCacheInvalidator cacheInvalidator) : Controller
+    IPermissionCacheInvalidator cacheInvalidator,
+    IRolePermissionService? rolePermissionService = null) : Controller
 {
     [HttpGet("")]
     public IActionResult Index() => View();
@@ -19,6 +20,9 @@ public sealed class ModulesController(
     [HttpGet("Tree")]
     public async Task<IActionResult> GetTree(CancellationToken cancellationToken)
     {
+        if (rolePermissionService is not null)
+            await rolePermissionService.SyncWabMenusAsync(cancellationToken);
+
         var modules = await moduleService.GetTreeAsync(cancellationToken);
         var nodes = new List<object>();
 

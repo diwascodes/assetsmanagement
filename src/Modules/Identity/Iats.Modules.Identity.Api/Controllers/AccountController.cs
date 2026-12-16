@@ -142,4 +142,37 @@ public sealed class AccountController(IIdentityService identityService) : Contro
         return RedirectToAction(nameof(RoleManagement));
     }
     #endregion
+
+    #region User Roles
+    [HttpGet("Users")]
+    [RequireIdentityAccess]
+    public async Task<IActionResult> UserManagement(CancellationToken cancellationToken = default)
+    {
+        var users = await identityService.GetUsersWithRolesAsync(cancellationToken);
+        var roles = await identityService.GetRolesAsync(cancellationToken);
+
+        return View(new UserManagementViewModel
+        {
+            Users = users,
+            AvailableRoles = roles,
+        });
+    }
+
+    [HttpPost("Users/AssignRoles")]
+    [RequireIdentityAccess]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> UpdateUserRoles(
+        Guid userId,
+        [FromForm] List<string>? roles,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await identityService.UpdateUserRolesAsync(userId, roles ?? [], cancellationToken);
+        if (result.IsSuccess)
+            TempData["SuccessMessage"] = "User roles updated. Changes take effect on the user's next sign-in.";
+        else
+            TempData["ErrorMessage"] = result.Error.Message;
+
+        return RedirectToAction(nameof(UserManagement));
+    }
+    #endregion
 }

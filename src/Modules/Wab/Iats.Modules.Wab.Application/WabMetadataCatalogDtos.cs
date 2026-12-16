@@ -1,16 +1,5 @@
 namespace Iats.Modules.Wab.Application;
 
-public sealed record WabEnvironmentDto(
-    Guid Id,
-    string Code,
-    string Name,
-    string? Description,
-    int SortOrder,
-    bool IsProduction,
-    bool RequiresApproval,
-    string? BadgeCssClass,
-    bool IsActive);
-
 public sealed record WabDataTypeDto(
     Guid Id,
     string TypeName,
@@ -41,5 +30,4 @@ public sealed record WabFoundationTableDto(
 public sealed record WabSchemaProvisionStatusDto(
     string SchemaName,
     IReadOnlyList<string> ProvisionedTables,
-    int EnvironmentSeedCount,
     int DataTypeSeedCount);

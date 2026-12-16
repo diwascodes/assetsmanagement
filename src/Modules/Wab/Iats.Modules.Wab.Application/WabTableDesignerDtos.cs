@@ -2,10 +2,8 @@ namespace Iats.Modules.Wab.Application;
 
 public sealed record WabTableSummaryDto(
     Guid Id,
-    Guid SchemaId,
     string SchemaName,
     string ConnectionName,
-    string EnvironmentCode,
     string TableName,
     string DisplayName,
     string ApplicationModule,
@@ -44,15 +42,14 @@ public sealed record WabColumnDto(
     string? ParentColumnName = null,
     string? CascadeFilterColumn = null,
     bool IsJsonAttachment = false,
-    string? JsonAttachmentTypes = null);
+    string? JsonAttachmentTypes = null,
+    bool IsRequired = false);
 
 public sealed record WabTableDetailDto(
     Guid Id,
-    Guid SchemaId,
     string SchemaName,
-    Guid ConnectionId,
+    Guid? ConnectionId,
     string ConnectionName,
-    string EnvironmentCode,
     string TableName,
     string DisplayName,
     string ApplicationModule,
@@ -84,7 +81,6 @@ public sealed record WabReferenceTableOptionDto(
     IReadOnlyList<WabReferenceColumnOptionDto> TargetColumns);
 
 public sealed record CreateWabTableRequest(
-    Guid? SchemaId,
     string TableName,
     string DisplayName,
     string? ApplicationModule = null,
@@ -119,10 +115,10 @@ public sealed record SaveWabColumnRequest(
     string? ParentColumnName = null,
     string? CascadeFilterColumn = null,
     bool IsJsonAttachment = false,
-    string? JsonAttachmentTypes = null);
+    string? JsonAttachmentTypes = null,
+    bool IsRequired = false);
 
 public sealed record SaveWabTableDraftRequest(
-    Guid? SchemaId,
     string TableName,
     string DisplayName,
     string? ApplicationModule,
@@ -276,3 +272,19 @@ public sealed record WabTableRecordsDto(
 public sealed record SaveWabTableRecordResultDto(
     string Message,
     IReadOnlyDictionary<string, string?> SavedRow);
+
+public sealed record WabAssetTableCountDto(
+    Guid TableId,
+    string TableName,
+    string DisplayName,
+    string AssetCategory,
+    long RecordCount);
+
+public sealed record WabDashboardAssetSummaryDto(
+    long ItAssetsItemCount,
+    int ItAssetsTableCount,
+    long NonItAssetsItemCount,
+    int NonItAssetsTableCount,
+    IReadOnlyList<WabAssetTableCountDto> ItAssetTables,
+    IReadOnlyList<WabAssetTableCountDto> NonItAssetTables,
+    int FailedTableCount = 0);

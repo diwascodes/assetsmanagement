@@ -132,6 +132,71 @@ public class RolePermissionServiceTests
         result.Error.Type.Should().Be(ErrorType.Validation);
     }
 
+    [Fact]
+    public async Task GetMatrixForRoleAsync_SyncsWabMenuGroupsAndRemovesStaleSubModules()
+    {
+        var roleId = Guid.NewGuid();
+        _identityService.Setup(s => s.GetRoleByIdAsync(roleId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Success(new RoleDto(roleId, "Manager")));
+        _identityService.Setup(s => s.GetRolesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new RoleDto(roleId, "Manager")]);
+
+        var existingItMod = CreateModule(5, "IT_ASSETS", "Old IT Name");
+        var staleSub = CreateSubModule(50, 5, "OLD_TABLE", "Old Table");
+        var existingSub = CreateSubModule(51, 5, "LAPTOPS", "Old Laptops");
+        existingItMod.SubModules.Add(staleSub);
+        existingItMod.SubModules.Add(existingSub);
+
+        _moduleRepository.Setup(r => r.GetTreeAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([existingItMod]);
+        _moduleRepository.Setup(r => r.GetModuleByIdAsync(5, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(existingItMod);
+        _moduleRepository.Setup(r => r.GetSubModuleByIdAsync(51, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(existingSub);
+        _moduleRepository.Setup(r => r.GetSubModuleByIdAsync(50, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(staleSub);
+        _moduleRepository.Setup(r => r.AddModuleAsync(It.IsAny<AppModule>(), It.IsAny<CancellationToken>()))
+            .Callback<AppModule, CancellationToken>((m, _) =>
+                typeof(AppModule).GetProperty(nameof(AppModule.Id))!.SetValue(m, 6))
+            .Returns(Task.CompletedTask);
+        _roleModulePermissionRepository.Setup(r => r.GetByRoleIdAsync(roleId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
+
+        var wabProvider = new Mock<IWabMenuDefinitionProvider>();
+        wabProvider.Setup(p => p.GetMenuGroupsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([
+                new WabMenuGroupDefinition(
+                    "IT_ASSETS",
+                    "IT Asset",
+                    "IT Asset tables",
+                    10,
+                    [new WabMenuItemDefinition("LAPTOPS", "Laptops", "public.laptops", 1)]),
+                new WabMenuGroupDefinition(
+                    "LOOKUP",
+                    "Lookup",
+                    "Lookup tables",
+                    30,
+                    [new WabMenuItemDefinition("DEPARTMENTS", "Departments", "public.departments", 1)])
+            ]);
+
+        var sut = new RolePermissionService(
+            _identityService.Object,
+            _moduleRepository.Object,
+            _roleModulePermissionRepository.Object,
+            _cacheInvalidator.Object,
+            wabProvider.Object);
+
+        var result = await sut.GetMatrixForRoleAsync(roleId);
+
+        result.IsSuccess.Should().BeTrue();
+        _moduleRepository.Verify(r => r.UpdateModuleAsync(existingItMod, It.IsAny<CancellationToken>()), Times.Once);
+        _moduleRepository.Verify(r => r.UpdateSubModuleAsync(existingSub, It.IsAny<CancellationToken>()), Times.Once);
+        _moduleRepository.Verify(r => r.DeleteSubModuleAsync(staleSub, It.IsAny<CancellationToken>()), Times.Once);
+        _moduleRepository.Verify(r => r.AddModuleAsync(It.Is<AppModule>(m => m.Code == "LOOKUP"), It.IsAny<CancellationToken>()), Times.Once);
+        _moduleRepository.Verify(r => r.AddSubModuleAsync(It.Is<AppSubModule>(s => s.Code == "DEPARTMENTS" && s.ModuleId == 6), It.IsAny<CancellationToken>()), Times.Once);
+        _cacheInvalidator.Verify(c => c.InvalidateRole("Manager"), Times.Once);
+    }
+
     private static AppModule CreateModule(int id, string code, string name)
     {
         var module = new AppModule(code, name, null, id);

@@ -4,7 +4,7 @@ namespace Iats.Modules.Wab.Application;
 
 public interface IWabTableDesignerService
 {
-    Task<IReadOnlyList<WabTableSummaryDto>> GetTablesAsync(Guid? schemaId = null, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<WabTableSummaryDto>> GetTablesAsync(CancellationToken cancellationToken = default);
     Task<WabTableDetailDto?> GetTableDetailAsync(Guid tableId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<WabReferenceTableOptionDto>> GetReferenceTableOptionsAsync(Guid? excludeTableId = null, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<WabReferenceSampleRowDto>> GetReferenceSampleRowsAsync(string schemaName, string tableName, string keyColumnName, Guid? contextTableId = null, CancellationToken cancellationToken = default);
@@ -46,6 +46,12 @@ public interface IWabTableDesignerService
     Task<Result<(WabRecordAttachmentDto Metadata, Stream Content)>> DownloadAttachmentAsync(Guid attachmentId, CancellationToken cancellationToken = default) =>
         Task.FromResult(Result.Failure<(WabRecordAttachmentDto, Stream)>(Error.Validation("wab.not_implemented", "Not implemented.")));
 
+    Task<WabRecordAttachmentDto?> GetAttachmentMetadataAsync(Guid attachmentId, CancellationToken cancellationToken = default) =>
+        Task.FromResult<WabRecordAttachmentDto?>(null);
+
     Task<Result> DeleteAttachmentAsync(Guid attachmentId, CancellationToken cancellationToken = default) =>
         Task.FromResult(Result.Failure(Error.Validation("wab.not_implemented", "Not implemented.")));
+
+    Task<WabDashboardAssetSummaryDto> GetDashboardAssetSummaryAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(new WabDashboardAssetSummaryDto(0, 0, 0, 0, [], []));
 }

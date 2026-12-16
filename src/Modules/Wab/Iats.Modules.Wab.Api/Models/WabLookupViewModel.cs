@@ -10,4 +10,6 @@ public sealed record WabLookupIndexViewModel(
     WabTableRecordsDto Records,
     string? PrimaryKeyColumn,
     string? LoadError,
-    IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>? ForeignKeyDisplayMaps = null);
+    IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>? ForeignKeyDisplayMaps = null,
+    bool CanAdd = true,
+    bool CanEdit = true);

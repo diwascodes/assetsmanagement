@@ -20,11 +20,6 @@
     <Project Path="src/Modules/Assets/Iats.Modules.Assets.Domain/Iats.Modules.Assets.Domain.csproj" />
     <Project Path="src/Modules/Assets/Iats.Modules.Assets.Infrastructure/Iats.Modules.Assets.Infrastructure.csproj" />
   </Folder>
-  <Folder Name="/src/Modules/Notifications/">
-    <Project Path="src/Modules/Notifications/Iats.Modules.Notifications.Api/Iats.Modules.Notifications.Api.csproj" />
-    <Project Path="src/Modules/Notifications/Iats.Modules.Notifications.Application/Iats.Modules.Notifications.Application.csproj" />
-    <Project Path="src/Modules/Notifications/Iats.Modules.Notifications.Infrastructure/Iats.Modules.Notifications.Infrastructure.csproj" />
-  </Folder>
   <Folder Name="/src/Modules/Reporting/">
     <Project Path="src/Modules/Reporting/Iats.Modules.Reporting.Api/Iats.Modules.Reporting.Api.csproj" />
     <Project Path="src/Modules/Reporting/Iats.Modules.Reporting.Application/Iats.Modules.Reporting.Application.csproj" />

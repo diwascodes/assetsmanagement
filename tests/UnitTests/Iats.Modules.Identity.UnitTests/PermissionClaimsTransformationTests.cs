@@ -129,6 +129,36 @@ public class PermissionClaimsTransformationTests
         result.HasModulePermission("ARCHIVED", PermissionAction.View).Should().BeFalse();
     }
 
+    [Fact]
+    public async Task TransformAsync_WabFormDesignerSubModule_DoesNotGrantTableDesignerPermissions()
+    {
+        _rolePermissionRepository
+            .Setup(r => r.GetPermissionsForRoleAsync("Operator", It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
+
+        var wabStudio = new AppModule("WAB_STUDIO", "WAB Studio", null, 40, isActive: true);
+        var formDesigner = new AppSubModule(1, "WAB_FORM_DESIGNER", "Table Form Designer", null, 2, isActive: true);
+        var perm = CreateRoleModulePermission(Guid.NewGuid(), 1, 20, true, true, false, false, wabStudio, formDesigner);
+
+        _roleModulePermissionRepository
+            .Setup(r => r.GetByRoleNameAsync("Operator", It.IsAny<CancellationToken>()))
+            .ReturnsAsync([perm]);
+
+        var sut = new PermissionClaimsTransformation(
+            _rolePermissionRepository.Object,
+            _roleModulePermissionRepository.Object,
+            _cacheService);
+
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Role, "Operator")], "TestAuth"));
+        var result = await sut.TransformAsync(principal);
+
+        result.HasSubModulePermission(WabMenuCodes.WabStudio, WabMenuCodes.TableFormDesigner, PermissionAction.View).Should().BeTrue();
+        result.HasSubModulePermission(WabMenuCodes.WabStudio, WabMenuCodes.TableFormDesigner, PermissionAction.Add).Should().BeTrue();
+        result.HasSubModulePermission(WabMenuCodes.WabStudio, WabMenuCodes.TableDesigner, PermissionAction.View).Should().BeFalse();
+        result.HasPermission("wab.read").Should().BeFalse();
+        result.HasPermission("wab.tables.design").Should().BeFalse();
+    }
+
     private static RoleModulePermission CreateRoleModulePermission(
         Guid roleId,
         int moduleId,

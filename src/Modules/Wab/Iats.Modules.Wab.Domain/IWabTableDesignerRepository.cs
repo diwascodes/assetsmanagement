@@ -5,13 +5,14 @@ namespace Iats.Modules.Wab.Domain;
 /// </summary>
 public interface IWabTableDesignerRepository
 {
-    Task<IReadOnlyList<WabTable>> GetTablesAsync(Guid? schemaId = null, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<WabTable>> GetTablesAsync(CancellationToken cancellationToken = default);
     Task<WabTable?> GetTableDetailAsync(Guid tableId, CancellationToken cancellationToken = default);
+    Task<WabTable?> GetTableWithColumnsAsync(Guid tableId, CancellationToken cancellationToken = default) =>
+        GetTableDetailAsync(tableId, cancellationToken);
     Task<WabTable?> GetTableForUpdateAsync(Guid tableId, CancellationToken cancellationToken = default);
-    Task<WabSchema?> GetSchemaWithConnectionAsync(Guid schemaId, CancellationToken cancellationToken = default);
-    Task<WabSchema?> GetSchemaByNameWithConnectionAsync(string schemaName, CancellationToken cancellationToken = default) =>
-        Task.FromResult<WabSchema?>(null);
-    Task<bool> TableExistsAsync(Guid schemaId, string tableName, Guid? excludeTableId = null, CancellationToken cancellationToken = default);
+    Task<WabDatabaseConnection?> GetDefaultConnectionAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult<WabDatabaseConnection?>(null);
+    Task<bool> TableExistsAsync(string tableName, Guid? excludeTableId = null, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<WabDataType>> GetDataTypesAsync(CancellationToken cancellationToken = default);
     Task AddTableAsync(WabTable table, CancellationToken cancellationToken = default);
     Task ReplaceColumnsAsync(WabTable table, IReadOnlyList<WabColumn> newColumns, CancellationToken cancellationToken = default);

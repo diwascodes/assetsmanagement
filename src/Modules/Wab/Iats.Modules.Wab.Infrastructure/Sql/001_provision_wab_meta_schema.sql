@@ -5,32 +5,7 @@
 
 CREATE SCHEMA IF NOT EXISTS wab_meta;
 
--- 1. Environment Master (DEV, QA, UAT, PROD)
-CREATE TABLE IF NOT EXISTS wab_meta.wab_environment_master (
-    id                uuid                     NOT NULL DEFAULT gen_random_uuid(),
-    code              character varying(20)    NOT NULL,
-    name              character varying(100)   NOT NULL,
-    description       character varying(500)   NULL,
-    sort_order        integer                  NOT NULL DEFAULT 0,
-    is_production     boolean                  NOT NULL DEFAULT false,
-    requires_approval boolean                  NOT NULL DEFAULT false,
-    badge_css_class   character varying(50)    NULL,
-    is_active         boolean                  NOT NULL DEFAULT true,
-    created_at        timestamp with time zone NOT NULL DEFAULT now(),
-    updated_at        timestamp with time zone NULL,
-    created_by        character varying(100)   NULL,
-    updated_by        character varying(100)   NULL,
-
-    CONSTRAINT pk_wab_environment_master PRIMARY KEY (id)
-);
-
-CREATE UNIQUE INDEX IF NOT EXISTS uq_wab_environment_master_code
-    ON wab_meta.wab_environment_master (code);
-
-CREATE INDEX IF NOT EXISTS ix_wab_environment_master_sort_order
-    ON wab_meta.wab_environment_master (sort_order);
-
--- 2. Supported PostgreSQL Data Type Master (22 types with length, precision, scale, identity rules)
+-- 1. Supported PostgreSQL Data Type Master (22 types with length, precision, scale, identity rules)
 CREATE TABLE IF NOT EXISTS wab_meta.wab_data_type_master (
     id                     uuid                     NOT NULL DEFAULT gen_random_uuid(),
     type_name              character varying(50)    NOT NULL,
@@ -68,10 +43,9 @@ CREATE INDEX IF NOT EXISTS ix_wab_data_type_master_category
 CREATE INDEX IF NOT EXISTS ix_wab_data_type_master_sort_order
     ON wab_meta.wab_data_type_master (sort_order);
 
--- 3. Database Connection Master
+-- 2. Database Connection Master
 CREATE TABLE IF NOT EXISTS wab_meta.wab_database_connection (
     id                  uuid                     NOT NULL DEFAULT gen_random_uuid(),
-    environment_id      uuid                     NOT NULL,
     connection_name     character varying(100)   NOT NULL,
     host                character varying(255)   NOT NULL,
     port                integer                  NOT NULL DEFAULT 5432,
@@ -91,8 +65,6 @@ CREATE TABLE IF NOT EXISTS wab_meta.wab_database_connection (
     updated_by          character varying(100)   NULL,
 
     CONSTRAINT pk_wab_database_connection PRIMARY KEY (id),
-    CONSTRAINT fk_wab_database_connection_environment_id
-        FOREIGN KEY (environment_id) REFERENCES wab_meta.wab_environment_master (id) ON DELETE RESTRICT,
     CONSTRAINT chk_wab_database_connection_port_range
         CHECK (port >= 1 AND port <= 65535)
 );
@@ -100,43 +72,13 @@ CREATE TABLE IF NOT EXISTS wab_meta.wab_database_connection (
 CREATE UNIQUE INDEX IF NOT EXISTS uq_wab_database_connection_name
     ON wab_meta.wab_database_connection (connection_name);
 
-CREATE INDEX IF NOT EXISTS ix_wab_database_connection_environment_id
-    ON wab_meta.wab_database_connection (environment_id);
-
 CREATE INDEX IF NOT EXISTS ix_wab_database_connection_is_active
     ON wab_meta.wab_database_connection (is_active);
 
--- 4. Schema Master
-CREATE TABLE IF NOT EXISTS wab_meta.wab_schema_master (
-    id                 uuid                     NOT NULL DEFAULT gen_random_uuid(),
-    connection_id      uuid                     NOT NULL,
-    schema_name        character varying(63)    NOT NULL,
-    display_name       character varying(150)   NOT NULL,
-    application_module character varying(120)   NOT NULL,
-    description        character varying(1000)  NULL,
-    status             character varying(30)    NOT NULL DEFAULT 'Active',
-    is_system          boolean                  NOT NULL DEFAULT false,
-    is_active          boolean                  NOT NULL DEFAULT true,
-    created_at         timestamp with time zone NOT NULL DEFAULT now(),
-    updated_at         timestamp with time zone NULL,
-    created_by         character varying(100)   NULL,
-    updated_by         character varying(100)   NULL,
-
-    CONSTRAINT pk_wab_schema_master PRIMARY KEY (id),
-    CONSTRAINT fk_wab_schema_master_connection_id
-        FOREIGN KEY (connection_id) REFERENCES wab_meta.wab_database_connection (id) ON DELETE RESTRICT
-);
-
-CREATE UNIQUE INDEX IF NOT EXISTS uq_wab_schema_master_conn_schema
-    ON wab_meta.wab_schema_master (connection_id, schema_name);
-
-CREATE INDEX IF NOT EXISTS ix_wab_schema_master_status
-    ON wab_meta.wab_schema_master (status);
-
--- 5. Table Master
+-- 3. Table Master (all user-defined tables are managed in the public schema)
 CREATE TABLE IF NOT EXISTS wab_meta.wab_table_master (
     id                 uuid                     NOT NULL DEFAULT gen_random_uuid(),
-    schema_id          uuid                     NOT NULL,
+    connection_id      uuid                     NULL,
     table_name         character varying(63)    NOT NULL,
     display_name       character varying(150)   NOT NULL,
     application_module character varying(120)   NOT NULL,
@@ -154,12 +96,12 @@ CREATE TABLE IF NOT EXISTS wab_meta.wab_table_master (
     updated_by         character varying(100)   NULL,
 
     CONSTRAINT pk_wab_table_master PRIMARY KEY (id),
-    CONSTRAINT fk_wab_table_master_schema_id
-        FOREIGN KEY (schema_id) REFERENCES wab_meta.wab_schema_master (id) ON DELETE RESTRICT
+    CONSTRAINT fk_wab_table_master_connection_id
+        FOREIGN KEY (connection_id) REFERENCES wab_meta.wab_database_connection (id) ON DELETE SET NULL
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS uq_wab_table_master_schema_table
-    ON wab_meta.wab_table_master (schema_id, table_name);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_wab_table_master_table_name
+    ON wab_meta.wab_table_master (table_name);
 
 CREATE INDEX IF NOT EXISTS ix_wab_table_master_status
     ON wab_meta.wab_table_master (status);
@@ -182,6 +124,7 @@ CREATE TABLE IF NOT EXISTS wab_meta.wab_column_master (
     parent_column_name    character varying(63)    NULL,
     cascade_filter_column character varying(63)    NULL,
     is_nullable      boolean                  NOT NULL DEFAULT true,
+    is_required      boolean                  NOT NULL DEFAULT false,
     is_unique        boolean                  NOT NULL DEFAULT false,
     default_value    character varying(500)   NULL,
     identity_mode    character varying(20)    NOT NULL DEFAULT 'NONE',

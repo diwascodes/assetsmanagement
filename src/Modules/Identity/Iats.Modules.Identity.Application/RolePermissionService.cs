@@ -7,7 +7,8 @@ public sealed class RolePermissionService(
     IIdentityService identityService,
     IModuleRepository moduleRepository,
     IRoleModulePermissionRepository roleModulePermissionRepository,
-    IPermissionCacheInvalidator cacheInvalidator) : IRolePermissionService
+    IPermissionCacheInvalidator cacheInvalidator,
+    IWabMenuDefinitionProvider? wabMenuProvider = null) : IRolePermissionService
 {
     public async Task<Result<RoleModulePermissionMatrixDto>> GetMatrixForRoleAsync(
         Guid roleId,
@@ -16,6 +17,8 @@ public sealed class RolePermissionService(
         var roleResult = await identityService.GetRoleByIdAsync(roleId, cancellationToken);
         if (roleResult.IsFailure)
             return Result.Failure<RoleModulePermissionMatrixDto>(roleResult.Error);
+
+        await SyncWabMenusAsync(cancellationToken);
 
         var modules = await moduleRepository.GetTreeAsync(cancellationToken);
         var saved = await roleModulePermissionRepository.GetByRoleIdAsync(roleId, cancellationToken);
@@ -122,4 +125,129 @@ public sealed class RolePermissionService(
 
     public Task<bool> HasAnyConfiguredPermissionsAsync(CancellationToken cancellationToken = default) =>
         roleModulePermissionRepository.HasAnyAsync(cancellationToken);
+
+    public async Task SyncWabMenusAsync(CancellationToken cancellationToken = default)
+    {
+        if (wabMenuProvider is null)
+            return;
+
+        var groups = await wabMenuProvider.GetMenuGroupsAsync(cancellationToken);
+        if (groups.Count == 0)
+            return;
+
+        var existingModules = await moduleRepository.GetTreeAsync(cancellationToken);
+        var anyChanged = false;
+
+        foreach (var group in groups)
+        {
+            var groupCode = AppModule.NormalizeCode(group.Code);
+            var groupName = Truncate(group.Name, 100);
+            var groupDesc = TruncateNullable(group.Description, 300);
+
+            var existingMod = existingModules.FirstOrDefault(
+                m => string.Equals(m.Code, groupCode, StringComparison.OrdinalIgnoreCase));
+
+            int moduleId;
+            IReadOnlyCollection<AppSubModule> existingSubs;
+
+            if (existingMod is null)
+            {
+                var createdMod = new AppModule(groupCode, groupName, groupDesc, group.SortOrder, isActive: true);
+                await moduleRepository.AddModuleAsync(createdMod, cancellationToken);
+                moduleId = createdMod.Id;
+                existingSubs = [];
+                anyChanged = true;
+            }
+            else
+            {
+                moduleId = existingMod.Id;
+                existingSubs = existingMod.SubModules.ToList();
+                if (!string.Equals(existingMod.Name, groupName, StringComparison.Ordinal) ||
+                    !string.Equals(existingMod.Description, groupDesc, StringComparison.Ordinal) ||
+                    existingMod.SortOrder != group.SortOrder ||
+                    !existingMod.IsActive)
+                {
+                    var trackedMod = await moduleRepository.GetModuleByIdAsync(existingMod.Id, cancellationToken);
+                    if (trackedMod is not null)
+                    {
+                        trackedMod.Update(groupCode, groupName, groupDesc, group.SortOrder, isActive: true);
+                        await moduleRepository.UpdateModuleAsync(trackedMod, cancellationToken);
+                        anyChanged = true;
+                    }
+                }
+            }
+
+            if (moduleId <= 0)
+                continue;
+
+            var desiredCodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var item in group.Items)
+            {
+                var itemCode = AppModule.NormalizeCode(item.Code);
+                if (itemCode.Length > 50)
+                    itemCode = itemCode[..50];
+
+                desiredCodes.Add(itemCode);
+
+                var itemName = Truncate(item.Name, 100);
+                var itemDesc = TruncateNullable(item.Description, 300);
+
+                var existingSub = existingSubs.FirstOrDefault(
+                    s => string.Equals(s.Code, itemCode, StringComparison.OrdinalIgnoreCase));
+
+                if (existingSub is null)
+                {
+                    var createdSub = new AppSubModule(moduleId, itemCode, itemName, itemDesc, item.SortOrder, isActive: true);
+                    await moduleRepository.AddSubModuleAsync(createdSub, cancellationToken);
+                    anyChanged = true;
+                }
+                else if (!string.Equals(existingSub.Name, itemName, StringComparison.Ordinal) ||
+                         !string.Equals(existingSub.Description, itemDesc, StringComparison.Ordinal) ||
+                         existingSub.SortOrder != item.SortOrder ||
+                         !existingSub.IsActive)
+                {
+                    var trackedSub = await moduleRepository.GetSubModuleByIdAsync(existingSub.Id, cancellationToken);
+                    if (trackedSub is not null)
+                    {
+                        trackedSub.Update(itemCode, itemName, itemDesc, item.SortOrder, isActive: true);
+                        await moduleRepository.UpdateSubModuleAsync(trackedSub, cancellationToken);
+                        anyChanged = true;
+                    }
+                }
+            }
+
+            foreach (var staleSub in existingSubs.Where(s => !desiredCodes.Contains(s.Code)))
+            {
+                var trackedStale = await moduleRepository.GetSubModuleByIdAsync(staleSub.Id, cancellationToken);
+                if (trackedStale is not null)
+                {
+                    await moduleRepository.DeleteSubModuleAsync(trackedStale, cancellationToken);
+                    anyChanged = true;
+                }
+            }
+        }
+
+        if (anyChanged)
+        {
+            var roles = await identityService.GetRolesAsync(cancellationToken);
+            foreach (var role in roles)
+                cacheInvalidator.InvalidateRole(role.Name);
+        }
+    }
+
+    private static string Truncate(string value, int maxLength)
+    {
+        var trimmed = value.Trim();
+        return trimmed.Length <= maxLength ? trimmed : trimmed[..maxLength];
+    }
+
+    private static string? TruncateNullable(string? value, int maxLength)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return null;
+
+        var trimmed = value.Trim();
+        return trimmed.Length <= maxLength ? trimmed : trimmed[..maxLength];
+    }
 }

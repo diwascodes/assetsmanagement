@@ -40,8 +40,11 @@
 </div>
 
 <div class="card mb-4">
-    <div class="card-header">
+    <div class="card-header d-flex align-items-center justify-content-between">
         <h3 class="card-title mb-0">Roles</h3>
+        <a asp-controller="Account" asp-action="UserManagement" class="btn btn-outline-primary btn-sm ms-auto">
+            <i class="bi bi-people me-1"></i> Assign Roles to Users
+        </a>
     </div>
     <div class="card-body p-0">
         <table class="table table-striped table-hover mb-0">

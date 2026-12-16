@@ -2,55 +2,11 @@ namespace Iats.Modules.Wab.Domain;
 
 /// <summary>
 /// Canonical seed definitions for the WAB Metadata Schema (<c>wab_meta</c>):
-/// the 4 lifecycle environments (DEV, QA, UAT, PROD) and the 22 supported PostgreSQL data types.
+/// the 22 supported PostgreSQL data types.
 /// </summary>
 public static class WabSeedCatalog
 {
     public static readonly DateTimeOffset SeedTimestamp = new(2026, 12, 8, 0, 0, 0, TimeSpan.Zero);
-
-    public static IReadOnlyList<WabEnvironment> GetEnvironments() =>
-    [
-        WabEnvironment.CreateSeed(
-            new Guid("10000000-0000-0000-0000-000000000001"),
-            "DEV",
-            "Development",
-            "Sandbox and active schema design environment.",
-            sortOrder: 1,
-            isProduction: false,
-            requiresApproval: false,
-            badgeCssClass: "badge-dev",
-            SeedTimestamp),
-        WabEnvironment.CreateSeed(
-            new Guid("10000000-0000-0000-0000-000000000002"),
-            "QA",
-            "QA",
-            "Quality assurance and integration verification environment.",
-            sortOrder: 2,
-            isProduction: false,
-            requiresApproval: false,
-            badgeCssClass: "badge-qa",
-            SeedTimestamp),
-        WabEnvironment.CreateSeed(
-            new Guid("10000000-0000-0000-0000-000000000003"),
-            "UAT",
-            "UAT",
-            "User acceptance testing environment prior to production release.",
-            sortOrder: 3,
-            isProduction: false,
-            requiresApproval: false,
-            badgeCssClass: "badge-uat",
-            SeedTimestamp),
-        WabEnvironment.CreateSeed(
-            new Guid("10000000-0000-0000-0000-000000000004"),
-            "PROD",
-            "Production",
-            "Production environment requiring mandatory DBA/Reviewer approval.",
-            sortOrder: 4,
-            isProduction: true,
-            requiresApproval: true,
-            badgeCssClass: "badge-prod",
-            SeedTimestamp)
-    ];
 
     public static IReadOnlyList<WabDataType> GetDataTypes() =>
     [

@@ -82,4 +82,50 @@ public class AccountControllerRoleTests
         redirect.ActionName.Should().Be(nameof(AccountController.RoleManagement));
         _sut.TempData["SuccessMessage"].Should().Be("Role deleted.");
     }
+
+    [Fact]
+    public async Task UserManagement_LoadsUsersAndAvailableRoles()
+    {
+        var userId = Guid.NewGuid();
+        var roleId = Guid.NewGuid();
+        _identityService.Setup(s => s.GetUsersWithRolesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new UserWithRolesDto(userId, "alice@example.com", "alice@example.com", ["User"])]);
+        _identityService.Setup(s => s.GetRolesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new RoleDto(roleId, "Manager"), new RoleDto(Guid.NewGuid(), "User")]);
+
+        var result = await _sut.UserManagement();
+
+        var viewResult = result.Should().BeOfType<ViewResult>().Subject;
+        var model = viewResult.Model.Should().BeOfType<UserManagementViewModel>().Subject;
+        model.Users.Should().ContainSingle(u => u.Id == userId && u.Roles.Contains("User"));
+        model.AvailableRoles.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task UpdateUserRoles_WhenSuccess_SetsSuccessMessageAndRedirects()
+    {
+        var userId = Guid.NewGuid();
+        _identityService.Setup(s => s.UpdateUserRolesAsync(userId, It.Is<IReadOnlyCollection<string>>(r => r.SequenceEqual(new[] { "Manager" })), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Success());
+
+        var result = await _sut.UpdateUserRoles(userId, ["Manager"]);
+
+        var redirect = result.Should().BeOfType<RedirectToActionResult>().Subject;
+        redirect.ActionName.Should().Be(nameof(AccountController.UserManagement));
+        _sut.TempData["SuccessMessage"].Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task UpdateUserRoles_WhenFailure_SetsErrorMessageAndRedirects()
+    {
+        var userId = Guid.NewGuid();
+        _identityService.Setup(s => s.UpdateUserRolesAsync(userId, It.IsAny<IReadOnlyCollection<string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Failure(Error.NotFound("Users.NotFound", "User not found.")));
+
+        var result = await _sut.UpdateUserRoles(userId, null);
+
+        var redirect = result.Should().BeOfType<RedirectToActionResult>().Subject;
+        redirect.ActionName.Should().Be(nameof(AccountController.UserManagement));
+        _sut.TempData["ErrorMessage"].Should().Be("User not found.");
+    }
 }

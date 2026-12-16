@@ -104,6 +104,12 @@ public sealed class WabColumnConfiguration : IEntityTypeConfiguration<WabColumn>
             .HasDefaultValue(true)
             .IsRequired();
 
+        builder.Property(c => c.IsRequired)
+            .HasColumnName("is_required")
+            .HasColumnType("boolean")
+            .HasDefaultValue(false)
+            .IsRequired();
+
         builder.Property(c => c.IsUnique)
             .HasColumnName("is_unique")
             .HasColumnType("boolean")

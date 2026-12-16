@@ -7,9 +7,7 @@ public sealed class WabDbContext(DbContextOptions<WabDbContext> options) : DbCon
 {
     public const string SchemaName = "wab_meta";
 
-    public DbSet<WabEnvironment> Environments => Set<WabEnvironment>();
     public DbSet<WabDatabaseConnection> DatabaseConnections => Set<WabDatabaseConnection>();
-    public DbSet<WabSchema> Schemas => Set<WabSchema>();
     public DbSet<WabTable> Tables => Set<WabTable>();
     public DbSet<WabColumn> Columns => Set<WabColumn>();
     public DbSet<WabChildSection> ChildSections => Set<WabChildSection>();

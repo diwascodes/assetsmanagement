@@ -3,12 +3,11 @@ using Iats.SharedKernel;
 namespace Iats.Modules.Wab.Domain;
 
 /// <summary>
-/// Represents a configured PostgreSQL database connection per environment
+/// Represents a configured PostgreSQL database connection
 /// persisted in <c>wab_meta.wab_database_connection</c>.
 /// </summary>
 public sealed class WabDatabaseConnection : AuditableEntity
 {
-    public Guid EnvironmentId { get; private set; }
     public string ConnectionName { get; private set; } = string.Empty;
     public string Host { get; private set; } = string.Empty;
     public int Port { get; private set; } = 5432;
@@ -25,13 +24,11 @@ public sealed class WabDatabaseConnection : AuditableEntity
     public string? CreatedBy { get; private set; }
     public string? UpdatedBy { get; private set; }
 
-    public WabEnvironment Environment { get; private set; } = null!;
-    public ICollection<WabSchema> Schemas { get; private set; } = [];
+    public ICollection<WabTable> Tables { get; private set; } = [];
 
     private WabDatabaseConnection() { }
 
     public WabDatabaseConnection(
-        Guid environmentId,
         string connectionName,
         string host,
         int port,
@@ -42,10 +39,6 @@ public sealed class WabDatabaseConnection : AuditableEntity
         bool isActive = true,
         string? createdBy = null)
     {
-        if (environmentId == Guid.Empty)
-            throw new ArgumentException("EnvironmentId cannot be empty.", nameof(environmentId));
-
-        EnvironmentId = environmentId;
         Update(connectionName, host, port, databaseName, username, passwordSecretRef, sslMode, isActive, createdBy);
         CreatedBy = string.IsNullOrWhiteSpace(createdBy) ? null : createdBy.Trim();
     }

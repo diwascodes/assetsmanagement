@@ -2,22 +2,32 @@
 @using Iats.Infrastructure.Common.Authorization
 @using Iats.Modules.Wab.Api.Models
 @using Iats.Modules.Wab.Application
+@inject IPermissionSetupState PermissionSetupState
 @model WabTableDesignerIndexViewModel
 @{
     ViewData["Title"] = "WAB Table Designer";
-    ViewData["Breadcrumb"] = "WAB Metadata";
-    ViewData["BreadcrumbController"] = "WabMetadataUi";
+    ViewData["Breadcrumb"] = "WAB Studio";
+    ViewData["BreadcrumbController"] = "WabTableDesignerUi";
 
-    var canDesign = User.IsInRole("Admin") || User.HasPermission(WabPermissions.DesignTables);
-    var canExecute = User.IsInRole("Admin") || User.HasPermission(WabPermissions.ExecuteDdl);
-    var canManualSql = User.IsInRole("Admin") || User.HasPermission(WabPermissions.ManualEditSql);
+    var hasConfiguredPermissions = await PermissionSetupState.HasAnyConfiguredPermissionsAsync();
+    var isAdminOrBootstrap = User.IsInRole("Admin") || !hasConfiguredPermissions;
+    var canDesign = isAdminOrBootstrap
+        || User.HasPermission(WabPermissions.DesignTables)
+        || User.HasSubModulePermission(WabMenuCodes.WabStudio, WabMenuCodes.TableDesigner, PermissionAction.Add)
+        || User.HasSubModulePermission(WabMenuCodes.WabStudio, WabMenuCodes.TableDesigner, PermissionAction.Edit);
+    var canExecute = isAdminOrBootstrap
+        || User.HasPermission(WabPermissions.ExecuteDdl)
+        || User.HasSubModulePermission(WabMenuCodes.WabStudio, WabMenuCodes.TableDesigner, PermissionAction.Add)
+        || User.HasSubModulePermission(WabMenuCodes.WabStudio, WabMenuCodes.TableDesigner, PermissionAction.Edit);
+    var canManualSql = isAdminOrBootstrap
+        || User.HasPermission(WabPermissions.ManualEditSql)
+        || User.HasSubModulePermission(WabMenuCodes.WabStudio, WabMenuCodes.TableDesigner, PermissionAction.Edit);
 
     var jsonOpts = new JsonSerializerOptions(JsonSerializerDefaults.Web);
     var initialDataJson = JsonSerializer.Serialize(new
     {
         tables = Model.Tables,
         activeTable = Model.ActiveTable,
-        schemas = Model.Schemas,
         dataTypes = Model.DataTypes,
         referenceTables = Model.ReferenceTables,
         activeTab = Model.ActiveTab,
@@ -78,6 +88,23 @@
         }
         .wab-table-row {
             cursor: pointer;
+        }
+        .wab-col-drag-handle {
+            cursor: grab;
+            user-select: none;
+        }
+        .wab-col-drag-handle:active {
+            cursor: grabbing;
+        }
+        .wab-col-dragging {
+            opacity: 0.45;
+            background-color: #eff6ff;
+        }
+        .wab-col-drop-above > td {
+            box-shadow: inset 0 3px 0 0 #0d6efd;
+        }
+        .wab-col-drop-below > td {
+            box-shadow: inset 0 -3px 0 0 #0d6efd;
         }
     </style>
 }
@@ -291,6 +318,12 @@
                                     <input id="cpEncrypted" class="form-check-input" type="checkbox" />
                                     <label class="form-check-label" for="cpEncrypted">
                                         <i class="bi bi-shield-lock me-1"></i>Encryption
+                                    </label>
+                                </div>
+                                <div class="form-check form-switch">
+                                    <input id="cpRequired" class="form-check-input" type="checkbox" />
+                                    <label class="form-check-label" for="cpRequired">
+                                        <i class="bi bi-asterisk me-1 text-danger"></i>Required
                                     </label>
                                 </div>
                             </div>
@@ -612,6 +645,43 @@
     </div>
 </div>
 
+<!-- Modal: Copy Columns from Another Table -->
+<div class="modal fade" id="copyColumnsModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title"><i class="bi bi-copy me-2"></i>Copy Columns from Table</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div id="copyColumnsError" class="alert alert-danger d-none"></div>
+                <div class="row g-2 align-items-end mb-3">
+                    <div class="col-md-7">
+                        <label class="form-label form-label-sm mb-1" for="copySrcTableId">Source Table</label>
+                        <select id="copySrcTableId" class="form-select form-select-sm"></select>
+                    </div>
+                    <div class="col-md-5">
+                        <label class="form-label form-label-sm mb-1" for="copyColSearch">Filter Columns</label>
+                        <input type="search" id="copyColSearch" class="form-control form-control-sm" placeholder="Search column name or display..." />
+                    </div>
+                </div>
+                <div id="copySrcColumnsContainer" class="border rounded">
+                    <div class="text-center text-muted py-4 small">Select a source table above to view its columns.</div>
+                </div>
+            </div>
+            <div class="modal-footer justify-content-between">
+                <span id="copyColSelectedCount" class="small text-muted">0 column(s) selected</span>
+                <div class="d-flex gap-2">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="button" id="btnApplyCopyColumns" class="btn btn-primary" disabled>
+                        <i class="bi bi-check2-circle me-1"></i> Apply Selected Columns
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
 @section Scripts {
     <script>
         (() => {
@@ -622,7 +692,6 @@
             const state = {
                 tables: BOOT.tables || [],
                 table: BOOT.activeTable ? JSON.parse(JSON.stringify(BOOT.activeTable)) : null,
-                schemas: BOOT.schemas || [],
                 dataTypes: BOOT.dataTypes || [],
                 referenceTables: BOOT.referenceTables || [],
                 activeTab: BOOT.activeTab === 'relationships' || BOOT.activeTab === 'sql' ? BOOT.activeTab : 'columns',
@@ -634,11 +703,6 @@
                 manualSqlMode: false,
                 manualSqlDraft: null,
                 dirty: false
-            };
-
-            const getDefaultPublicSchemaId = () => {
-                const pub = state.schemas.find(s => (s.schemaName || '').toLowerCase() === 'public');
-                return pub ? pub.id : (state.schemas[0]?.id || null);
             };
 
             const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (s) => ({
@@ -680,8 +744,6 @@
                 if (!t.tableName || !namingRegex.test(t.tableName.trim())) {
                     errors.push(`Invalid table name "${t.tableName || ''}". Must match PostgreSQL rule (${namingRegex}).`);
                 }
-                if (!t.schemaId) errors.push('BR-001: Table must belong to a valid schema.');
-                if (!t.applicationModule || !t.applicationModule.trim()) errors.push('BR-001: Application module is required.');
 
                 const activeCols = t.columns.filter(c => c.isActive !== false);
                 if (activeCols.length === 0) errors.push('BR-002: Every table must have at least one active column.');
@@ -714,22 +776,21 @@
 
                 if (!hasPk) errors.push('BR-003: Table is missing a Primary Key.');
                 if (!t.description || t.description.trim().length < 5) {
-                    warnings.push('FR-TBL-004: Consider adding a clear business description for this table.');
+                    warnings.push('FR-TBL-004: Consider adding a clear description for this table.');
                 }
 
                 return { isValid: errors.length === 0, errors, warnings };
             };
 
             const generateDdl = (t) => {
-                const schemaObj = state.schemas.find(s => s.id === t.schemaId);
-                const schemaName = schemaObj ? schemaObj.schemaName : t.schemaName;
+                const schemaName = t.schemaName || 'public';
                 const schemaQ = quoteIdent(schemaName);
                 const tableQ = quoteIdent(t.tableName || 'untitled_table');
                 const activeCols = t.columns.filter(c => c.isActive !== false);
 
                 const lines = [];
                 lines.push(`-- Auto-generated PostgreSQL DDL by WAB Studio (${t.version || 'v1.0'})`);
-                lines.push(`-- Target: ${t.connectionName} | Schema: ${schemaName} | Status: ${t.status}`);
+                lines.push(`-- Target: ${t.connectionName || 'Default'} | Schema: ${schemaName} | Status: ${t.status}`);
                 lines.push(`CREATE TABLE ${schemaQ}.${tableQ} (`);
 
                 const colDefs = activeCols.map(col => {
@@ -783,8 +844,7 @@
             };
 
             const updateHeaderSummary = (t) => {
-                const schemaObj = state.schemas.find(s => s.id === t.schemaId);
-                const schemaName = schemaObj ? schemaObj.schemaName : t.schemaName;
+                const schemaName = t.schemaName || 'public';
                 const assetCat = !t.isLookup && t.assetCategory ? ` \u2022 ${t.assetCategory}` : '';
                 document.getElementById('headerTableName').textContent = `${schemaName}.${t.tableName}`;
                 document.getElementById('headerTableSubtitle').textContent =
@@ -808,11 +868,9 @@
             };
 
             const syncTableSummaryRow = (t) => {
-                const schemaObj = state.schemas.find(s => s.id === t.schemaId);
-                const schemaName = schemaObj ? schemaObj.schemaName : t.schemaName;
+                const schemaName = t.schemaName || 'public';
                 const entry = state.tables.find(item => item.id === t.id);
                 if (entry) {
-                    entry.schemaId = t.schemaId;
                     entry.schemaName = schemaName;
                     entry.tableName = t.tableName;
                     entry.displayName = t.displayName;
@@ -831,7 +889,6 @@
                 if (row) {
                     row.querySelector('.tbl-row-name').textContent = t.tableName;
                     row.querySelector('.tbl-row-display').textContent = t.displayName;
-                    row.querySelector('.tbl-row-schema').textContent = schemaName;
                     const badge = row.querySelector('.tbl-row-status');
                     if (badge) {
                         badge.textContent = t.status;
@@ -918,19 +975,15 @@
                     if (!!item.isLookup !== wantLookup) return false;
                     if (!q) return true;
                     return (item.tableName || '').toLowerCase().includes(q)
-                        || (item.displayName || '').toLowerCase().includes(q)
-                        || (item.schemaName || '').toLowerCase().includes(q);
+                        || (item.displayName || '').toLowerCase().includes(q);
                 });
                 if (filtered.length === 0) {
-                    return '<tr><td colspan="5" class="text-center text-muted py-3">No matching tables found.</td></tr>';
+                    return '<tr><td colspan="4" class="text-center text-muted py-3">No matching tables found.</td></tr>';
                 }
-                const activeSchemaObj = state.schemas.find(s => s.id === t.schemaId);
-                const activeSchemaName = activeSchemaObj ? activeSchemaObj.schemaName : t.schemaName;
                 return filtered.map(item => {
                     const isSelected = item.id === t.id;
                     const tblName = isSelected ? t.tableName : item.tableName;
                     const dispName = isSelected ? t.displayName : item.displayName;
-                    const schName = isSelected ? activeSchemaName : item.schemaName;
                     const status = isSelected ? t.status : item.status;
                     const colCount = isSelected ? t.columns.length : item.columnCount;
                     return `
@@ -939,7 +992,6 @@
                                 <i class="bi ${isSelected ? 'bi-check-circle-fill text-primary' : 'bi-table text-muted'} me-1"></i><span class="tbl-row-name">${esc(tblName)}</span>
                             </td>
                             <td class="tbl-row-display">${esc(dispName)}</td>
-                            <td><code class="tbl-row-schema">${esc(schName)}</code></td>
                             <td><span class="badge tbl-row-status ${status === 'Created' ? 'text-bg-success' : 'text-bg-warning'}">${esc(status)}</span></td>
                             <td class="text-center"><span class="badge text-bg-light border tbl-row-cols">${colCount}</span></td>
                         </tr>`;
@@ -971,7 +1023,6 @@
                                                 <tr>
                                                     <th>Table Name</th>
                                                     <th>Display Name</th>
-                                                    <th>Schema</th>
                                                     <th>Status</th>
                                                     <th class="text-center">Cols</th>
                                                 </tr>
@@ -993,38 +1044,16 @@
                                 </div>
                                 <div class="card-body">
                                     <div class="row g-2">
-                                        <div class="col-md-4">
+                                        <div class="col-md-6">
                                             <label class="form-label form-label-sm mb-1">Physical Table Name</label>
                                             <input id="genTableName" class="form-control form-control-sm font-monospace" value="${esc(t.tableName)}" ${canEdit && isDraft ? '' : 'disabled'} />
                                         </div>
-                                        <div class="col-md-4">
+                                        <div class="col-md-6">
                                             <label class="form-label form-label-sm mb-1">Display Name</label>
                                             <input id="genDisplayName" class="form-control form-control-sm" value="${esc(t.displayName)}" ${canEdit ? '' : 'disabled'} />
                                         </div>
-                                        <div class="col-md-4">
-                                            <label class="form-label form-label-sm mb-1">Schema</label>
-                                            <select id="genSchemaId" class="form-select form-select-sm" ${canEdit && isDraft ? '' : 'disabled'}>
-                                                ${state.schemas.map(s => `<option value="${s.id}" ${s.id === t.schemaId ? 'selected' : ''}>${esc(s.schemaName)} (${esc(s.displayName)})</option>`).join('')}
-                                            </select>
-                                        </div>
-                                        <div class="col-md-4">
-                                            <label class="form-label form-label-sm mb-1">Application Module</label>
-                                            <input id="genAppModule" class="form-control form-control-sm" value="${esc(t.applicationModule)}" ${canEdit ? '' : 'disabled'} />
-                                        </div>
-                                        <div class="col-md-4">
-                                            <label class="form-label form-label-sm mb-1">Table Type</label>
-                                            <select id="genTableType" class="form-select form-select-sm" ${canEdit ? '' : 'disabled'}>
-                                                ${['Transactional', 'Master', 'Reference', 'Junction', 'Log'].map(tp => `<option value="${tp}" ${t.tableType === tp ? 'selected' : ''}>${tp}</option>`).join('')}
-                                            </select>
-                                        </div>
-                                        <div class="col-md-4">
-                                            <label class="form-label form-label-sm mb-1">Lifecycle Status</label>
-                                            <select id="genStatus" class="form-select form-select-sm" ${canEdit ? '' : 'disabled'}>
-                                                ${['Draft', 'Pending Review', 'Approved', 'Execution Pending', 'Created', 'Failed', 'Modified', 'Deprecated'].map(st => `<option value="${st}" ${t.status === st ? 'selected' : ''}>${st}</option>`).join('')}
-                                            </select>
-                                        </div>
                                         <div class="col-md-8">
-                                            <label class="form-label form-label-sm mb-1">Business Description</label>
+                                            <label class="form-label form-label-sm mb-1">Description</label>
                                             <textarea id="genDescription" class="form-control form-control-sm" rows="2" ${canEdit ? '' : 'disabled'}>${esc(t.description || '')}</textarea>
                                         </div>
                                         <div class="col-md-4">
@@ -1052,11 +1081,16 @@
                     </div>
 
                     <div class="row g-3 align-items-start">
-                        <div class="col-xl-7">
+                        <div class="col-xl-12">
                             <div class="card">
                                 <div class="card-header d-flex align-items-center justify-content-between">
                                     <h5 class="card-title mb-0">Columns for <code class="ms-1">${esc(t.tableName)}</code> (${t.columns.length})</h5>
-                                    ${canEdit ? `<button type="button" id="btnAddColumn" class="btn btn-primary btn-sm ms-auto"><i class="bi bi-plus-lg me-1"></i> Add Column</button>` : ''}
+                                    ${canEdit ? `
+                                        <div class="d-flex align-items-center gap-2 ms-auto">
+                                            <button type="button" id="btnCopyColumn" class="btn btn-outline-primary btn-sm"><i class="bi bi-copy me-1"></i> Copy Column</button>
+                                            <button type="button" id="btnAddColumn" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg me-1"></i> Add Column</button>
+                                        </div>
+                                    ` : ''}
                                 </div>
                                 <div class="card-body p-0">
                                     <div class="table-responsive">
@@ -1070,6 +1104,7 @@
                                                     <th>Len / Prec</th>
                                                     <th>Keys</th>
                                                     <th>Null</th>
+                                                    <th title="Required validation in generated form">Req</th>
                                                     <th>In Grid</th>
                                                     <th>In Form</th>
                                                     <th>Active</th>
@@ -1082,8 +1117,9 @@
                                                     return `
                                                     <tr class="${col.isActive === false ? 'wab-col-inactive' : ''}" data-col-idx="${idx}">
                                                         <td class="text-nowrap">
-                                                            <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-1 btn-move-up" ${canEdit && idx > 0 ? '' : 'disabled'} title="Move Up">&uarr;</button>
-                                                            <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-1 btn-move-down" ${canEdit && idx < t.columns.length - 1 ? '' : 'disabled'} title="Move Down">&darr;</button>
+                                                            ${canEdit
+                                                                ? `<span class="wab-col-drag-handle d-inline-flex align-items-center gap-1 px-1 text-muted" title="Drag and drop to reorder column"><i class="bi bi-grip-vertical"></i><span class="small font-monospace">${idx + 1}</span></span>`
+                                                                : `<span class="small font-monospace text-muted px-1">${idx + 1}</span>`}
                                                         </td>
                                                         <td>
                                                             <input class="form-control form-control-sm font-monospace inp-col-name" style="min-width:120px" value="${esc(col.columnName)}" ${canEdit ? '' : 'disabled'} />
@@ -1112,6 +1148,9 @@
                                                         <td class="text-center">
                                                             <input type="checkbox" class="form-check-input chk-col-null" ${col.isNullable ? 'checked' : ''} ${canEdit && !col.isPrimaryKey ? '' : 'disabled'} />
                                                         </td>
+                                                        <td class="text-center">
+                                                            <input type="checkbox" class="form-check-input chk-col-required" ${col.isRequired ? 'checked' : ''} ${canEdit && (col.identityMode || 'NONE').toUpperCase() !== 'ALWAYS' ? '' : 'disabled'} title="Require this column in generated forms" />
+                                                        </td>
                                                         <td>
                                                             <div class="form-check form-switch mb-0">
                                                                 <input type="checkbox" class="form-check-input chk-col-grid" ${col.inGrid ? 'checked' : ''} ${canEdit ? '' : 'disabled'} />
@@ -1137,25 +1176,6 @@
                                         </table>
                                     </div>
                                 </div>
-                            </div>
-                        </div>
-
-                        <div class="col-xl-5">
-                            <div class="wab-sql-panel mb-3">
-                                <div class="wab-sql-header">
-                                    <div>
-                                        <div class="small fw-bold text-uppercase">SQL Preview</div>
-                                        <div class="small text-secondary">Live PostgreSQL DDL</div>
-                                    </div>
-                                    <div class="d-flex gap-1">
-                                        <button type="button" id="btnCopySqlSide" class="btn btn-outline-light btn-sm py-0">Copy</button>
-                                    </div>
-                                </div>
-                                <pre id="sideSqlPreviewCode" class="wab-sql-code">${esc(ddl)}</pre>
-                            </div>
-
-                            <div id="sideValidationBox">
-                                ${renderValidationSummaryHtml(t, validation)}
                             </div>
                         </div>
                     </div>`;
@@ -1371,24 +1391,6 @@
                     t.displayName = e.target.value;
                     markDirtyAndRefresh();
                 });
-                document.getElementById('genSchemaId')?.addEventListener('change', (e) => {
-                    t.schemaId = e.target.value;
-                    const schemaObj = state.schemas.find(s => s.id === t.schemaId);
-                    if (schemaObj) t.schemaName = schemaObj.schemaName;
-                    markDirtyAndRefresh();
-                });
-                document.getElementById('genAppModule')?.addEventListener('change', (e) => {
-                    t.applicationModule = e.target.value;
-                    markDirtyAndRefresh();
-                });
-                document.getElementById('genTableType')?.addEventListener('change', (e) => {
-                    t.tableType = e.target.value;
-                    markDirtyAndRefresh();
-                });
-                document.getElementById('genStatus')?.addEventListener('change', (e) => {
-                    t.status = e.target.value;
-                    markDirtyAndRefresh();
-                });
                 document.getElementById('genDescription')?.addEventListener('change', (e) => {
                     t.description = e.target.value;
                     markDirtyAndRefresh();
@@ -1419,6 +1421,7 @@
 
             const bindColumnEvents = () => {
                 const t = state.table;
+                document.getElementById('btnCopyColumn')?.addEventListener('click', openCopyColumnsModal);
                 document.getElementById('btnAddColumn')?.addEventListener('click', () => {
                     const n = t.columns.length + 1;
                     const varcharType = getTypeMeta('VARCHAR');
@@ -1439,6 +1442,7 @@
                         parentColumnName: null,
                         cascadeFilterColumn: null,
                         isNullable: true,
+                        isRequired: false,
                         isUnique: false,
                         defaultValue: '',
                         identityMode: 'NONE',
@@ -1455,22 +1459,77 @@
 
                 document.getElementById('btnCopySqlSide')?.addEventListener('click', () => copySqlToClipboard());
 
-                document.querySelectorAll('#designerWorkspace tr[data-col-idx]').forEach(row => {
+                const colRows = Array.from(document.querySelectorAll('#designerWorkspace tr[data-col-idx]'));
+                let dragSrcIdx = null;
+
+                const clearDropMarkers = () => {
+                    colRows.forEach(r => r.classList.remove('wab-col-drop-above', 'wab-col-drop-below'));
+                };
+
+                colRows.forEach(row => {
                     const idx = Number(row.dataset.colIdx);
                     const col = t.columns[idx];
+                    const dragHandle = row.querySelector('.wab-col-drag-handle');
 
-                    row.querySelector('.btn-move-up')?.addEventListener('click', () => {
-                        if (idx <= 0) return;
-                        [t.columns[idx - 1], t.columns[idx]] = [t.columns[idx], t.columns[idx - 1]];
-                        state.dirty = true;
-                        renderWorkspace();
-                    });
-                    row.querySelector('.btn-move-down')?.addEventListener('click', () => {
-                        if (idx >= t.columns.length - 1) return;
-                        [t.columns[idx + 1], t.columns[idx]] = [t.columns[idx], t.columns[idx + 1]];
-                        state.dirty = true;
-                        renderWorkspace();
-                    });
+                    if (dragHandle && state.canDesign) {
+                        dragHandle.addEventListener('mousedown', () => {
+                            row.draggable = true;
+                        });
+                        dragHandle.addEventListener('mouseup', () => {
+                            row.draggable = false;
+                        });
+
+                        row.addEventListener('dragstart', (e) => {
+                            dragSrcIdx = idx;
+                            row.classList.add('wab-col-dragging');
+                            if (e.dataTransfer) {
+                                e.dataTransfer.effectAllowed = 'move';
+                                e.dataTransfer.setData('text/plain', String(idx));
+                            }
+                        });
+
+                        row.addEventListener('dragend', () => {
+                            dragSrcIdx = null;
+                            row.draggable = false;
+                            row.classList.remove('wab-col-dragging');
+                            clearDropMarkers();
+                        });
+
+                        row.addEventListener('dragover', (e) => {
+                            if (dragSrcIdx === null || dragSrcIdx === idx) return;
+                            e.preventDefault();
+                            if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+                            const rect = row.getBoundingClientRect();
+                            const insertBefore = e.clientY < rect.top + rect.height / 2;
+                            clearDropMarkers();
+                            row.classList.add(insertBefore ? 'wab-col-drop-above' : 'wab-col-drop-below');
+                        });
+
+                        row.addEventListener('dragleave', (e) => {
+                            if (!row.contains(e.relatedTarget)) {
+                                row.classList.remove('wab-col-drop-above', 'wab-col-drop-below');
+                            }
+                        });
+
+                        row.addEventListener('drop', (e) => {
+                            e.preventDefault();
+                            clearDropMarkers();
+                            const fromIdx = dragSrcIdx;
+                            if (fromIdx === null || fromIdx === idx) return;
+
+                            const rect = row.getBoundingClientRect();
+                            const insertBefore = e.clientY < rect.top + rect.height / 2;
+                            let targetIdx = insertBefore ? idx : idx + 1;
+                            if (fromIdx < targetIdx) targetIdx--;
+                            if (fromIdx === targetIdx) return;
+
+                            const [moved] = t.columns.splice(fromIdx, 1);
+                            t.columns.splice(targetIdx, 0, moved);
+                            t.columns.forEach((c, i) => { c.ordinalPosition = i + 1; });
+                            state.dirty = true;
+                            renderWorkspace();
+                        });
+                    }
                     row.querySelector('.inp-col-name')?.addEventListener('change', (e) => {
                         col.columnName = e.target.value.trim();
                         state.dirty = true;
@@ -1517,6 +1576,11 @@
                         col.isNullable = e.target.checked;
                         state.dirty = true;
                         renderWorkspace();
+                    });
+                    row.querySelector('.chk-col-required')?.addEventListener('change', (e) => {
+                        col.isRequired = e.target.checked;
+                        state.dirty = true;
+                        refreshSideSqlAndValidation();
                     });
                     row.querySelector('.chk-col-grid')?.addEventListener('change', (e) => {
                         col.inGrid = e.target.checked;
@@ -2115,6 +2179,12 @@
                 document.getElementById('cpFilterable').checked = !!col.isFilterable;
                 document.getElementById('cpSortable').checked = !!col.isSortable;
                 document.getElementById('cpEncrypted').checked = !!col.isEncrypted;
+                const cpReqEl = document.getElementById('cpRequired');
+                if (cpReqEl) {
+                    const isAlwaysId = (col.identityMode || 'NONE').toUpperCase() === 'ALWAYS';
+                    cpReqEl.checked = !!col.isRequired && !isAlwaysId;
+                    cpReqEl.disabled = isAlwaysId;
+                }
                 document.getElementById('cpDescription').value = col.description || '';
 
                 const dtUpper = (col.dataTypeName || '').toUpperCase();
@@ -2288,6 +2358,7 @@
                 col.isFilterable = document.getElementById('cpFilterable').checked;
                 col.isSortable = document.getElementById('cpSortable').checked;
                 col.isEncrypted = document.getElementById('cpEncrypted').checked;
+                col.isRequired = !!document.getElementById('cpRequired')?.checked && (col.identityMode || 'NONE').toUpperCase() !== 'ALWAYS';
                 const dtUpper = (col.dataTypeName || '').toUpperCase();
                 const isJsonType = dtUpper === 'JSON' || dtUpper === 'JSONB';
                 col.isJsonAttachment = isJsonType && document.getElementById('cpJsonAttachment').checked;
@@ -2407,32 +2478,295 @@
                 renderWorkspace();
             });
 
+            const copiedTableColumnsCache = new Map();
+            let copyModalCols = [];
+            let copySelectedNames = new Set();
+
+            const updateCopySelectedCount = () => {
+                const countEl = document.getElementById('copyColSelectedCount');
+                const applyBtn = document.getElementById('btnApplyCopyColumns');
+                const count = copySelectedNames.size;
+                if (countEl) countEl.textContent = `${count} column(s) selected`;
+                if (applyBtn) applyBtn.disabled = count === 0;
+            };
+
+            const renderCopyColumnsList = () => {
+                const container = document.getElementById('copySrcColumnsContainer');
+                const t = state.table;
+                if (!container || !t) return;
+
+                if (!document.getElementById('copySrcTableId')?.value) {
+                    container.innerHTML = '<div class="text-center text-muted py-4 small">Select a source table above to view its columns.</div>';
+                    updateCopySelectedCount();
+                    return;
+                }
+
+                const existingNames = new Set((t.columns || []).map(c => (c.columnName || '').trim().toLowerCase()));
+                const q = (document.getElementById('copyColSearch')?.value || '').trim().toLowerCase();
+                const visibleCols = copyModalCols.filter(c => {
+                    if (!q) return true;
+                    return (c.columnName || '').toLowerCase().includes(q)
+                        || (c.displayName || '').toLowerCase().includes(q)
+                        || (c.dataTypeName || '').toLowerCase().includes(q);
+                });
+
+                if (visibleCols.length === 0) {
+                    container.innerHTML = '<div class="text-center text-muted py-4 small">No matching columns found in selected table.</div>';
+                    updateCopySelectedCount();
+                    return;
+                }
+
+                const selectableVisible = visibleCols.filter(c => !existingNames.has((c.columnName || '').trim().toLowerCase()));
+                const allVisibleChecked = selectableVisible.length > 0 && selectableVisible.every(c => copySelectedNames.has(c.columnName));
+
+                container.innerHTML = `
+                    <div class="table-responsive" style="max-height: 360px; overflow-y: auto;">
+                        <table class="table table-sm table-hover align-middle mb-0">
+                            <thead class="table-light sticky-top">
+                                <tr>
+                                    <th style="width: 36px" class="text-center">
+                                        <input type="checkbox" id="copyColSelectAll" class="form-check-input" ${allVisibleChecked ? 'checked' : ''} ${selectableVisible.length === 0 ? 'disabled' : ''} title="Select all available columns" />
+                                    </th>
+                                    <th>Column Name</th>
+                                    <th>Display Name</th>
+                                    <th>PostgreSQL Type</th>
+                                    <th>Details</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                ${visibleCols.map(c => {
+                                    const colKey = c.columnName || '';
+                                    const alreadyExists = existingNames.has(colKey.trim().toLowerCase());
+                                    const checked = !alreadyExists && copySelectedNames.has(colKey);
+                                    const badges = [];
+                                    if (c.isPrimaryKey) badges.push('<span class="badge text-bg-warning">PK</span>');
+                                    if (c.isForeignKey) badges.push(`<span class="badge text-bg-info" title="${esc(c.fkReference || '')}">FK</span>`);
+                                    if (!c.isNullable && !c.isPrimaryKey) badges.push('<span class="badge text-bg-light border text-dark">NOT NULL</span>');
+                                    if (c.isRequired) badges.push('<span class="badge text-bg-danger">Required</span>');
+                                    if (c.isJsonAttachment) badges.push('<span class="badge text-bg-secondary">JSON Files</span>');
+                                    if (alreadyExists) badges.push('<span class="badge text-bg-secondary">Already in table</span>');
+                                    return `
+                                        <tr class="${alreadyExists ? 'text-muted bg-light-subtle' : ''}">
+                                            <td class="text-center">
+                                                <input type="checkbox" class="form-check-input chk-copy-src-col" data-col-name="${esc(colKey)}" ${checked ? 'checked' : ''} ${alreadyExists ? 'disabled' : ''} />
+                                            </td>
+                                            <td class="font-monospace fw-semibold">${esc(colKey)}</td>
+                                            <td>${esc(c.displayName || '')}</td>
+                                            <td><code>${esc(formatType(c))}</code></td>
+                                            <td><div class="d-flex flex-wrap gap-1">${badges.join('')}</div></td>
+                                        </tr>`;
+                                }).join('')}
+                            </tbody>
+                        </table>
+                    </div>`;
+
+                document.getElementById('copyColSelectAll')?.addEventListener('change', (e) => {
+                    const isChecked = e.target.checked;
+                    selectableVisible.forEach(c => {
+                        if (isChecked) copySelectedNames.add(c.columnName);
+                        else copySelectedNames.delete(c.columnName);
+                    });
+                    container.querySelectorAll('.chk-copy-src-col:not(:disabled)').forEach(chk => {
+                        chk.checked = isChecked;
+                    });
+                    updateCopySelectedCount();
+                });
+
+                container.querySelectorAll('.chk-copy-src-col').forEach(chk => {
+                    chk.addEventListener('change', () => {
+                        const name = chk.dataset.colName;
+                        if (!name) return;
+                        if (chk.checked) copySelectedNames.add(name);
+                        else copySelectedNames.delete(name);
+                        const selectAllEl = document.getElementById('copyColSelectAll');
+                        if (selectAllEl) {
+                            selectAllEl.checked = selectableVisible.length > 0 && selectableVisible.every(c => copySelectedNames.has(c.columnName));
+                        }
+                        updateCopySelectedCount();
+                    });
+                });
+
+                updateCopySelectedCount();
+            };
+
+            const loadCopySourceTableColumns = async (srcTableId) => {
+                const container = document.getElementById('copySrcColumnsContainer');
+                const errEl = document.getElementById('copyColumnsError');
+                errEl?.classList.add('d-none');
+                copyModalCols = [];
+                copySelectedNames = new Set();
+                updateCopySelectedCount();
+
+                if (!srcTableId) {
+                    renderCopyColumnsList();
+                    return;
+                }
+
+                if (copiedTableColumnsCache.has(srcTableId)) {
+                    copyModalCols = copiedTableColumnsCache.get(srcTableId) || [];
+                    renderCopyColumnsList();
+                    return;
+                }
+
+                if (container) {
+                    container.innerHTML = '<div class="text-center text-muted py-4 small"><span class="spinner-border spinner-border-sm me-2"></span>Loading columns...</div>';
+                }
+
+                try {
+                    const resp = await fetch(`/Wab/Designer/${encodeURIComponent(srcTableId)}/Detail`);
+                    const data = await resp.json().catch(() => ({}));
+                    if (!resp.ok || !data.activeTable) {
+                        if (errEl) {
+                            errEl.textContent = data.error || 'Failed to load columns for the selected table.';
+                            errEl.classList.remove('d-none');
+                        }
+                        if (container) container.innerHTML = '';
+                        return;
+                    }
+                    const cols = Array.isArray(data.activeTable.columns) ? data.activeTable.columns : [];
+                    copiedTableColumnsCache.set(srcTableId, cols);
+                    if (document.getElementById('copySrcTableId')?.value === srcTableId) {
+                        copyModalCols = cols;
+                        renderCopyColumnsList();
+                    }
+                } catch {
+                    if (errEl) {
+                        errEl.textContent = 'Network error while loading columns.';
+                        errEl.classList.remove('d-none');
+                    }
+                    if (container) container.innerHTML = '';
+                }
+            };
+
+            const openCopyColumnsModal = () => {
+                const t = state.table;
+                if (!t) return;
+
+                const errEl = document.getElementById('copyColumnsError');
+                errEl?.classList.add('d-none');
+                const searchEl = document.getElementById('copyColSearch');
+                if (searchEl) searchEl.value = '';
+
+                const srcSel = document.getElementById('copySrcTableId');
+                const otherTables = (state.tables || [])
+                    .filter(item => item.id !== t.id)
+                    .sort((a, b) => (a.displayName || a.tableName || '').localeCompare(b.displayName || b.tableName || ''));
+
+                if (srcSel) {
+                    if (otherTables.length === 0) {
+                        srcSel.innerHTML = '<option value="">No other tables available</option>';
+                        srcSel.disabled = true;
+                    } else {
+                        srcSel.disabled = false;
+                        srcSel.innerHTML = `<option value="">-- Select a table --</option>` + otherTables.map(item => {
+                            const tag = item.isLookup ? 'Lookup' : (item.assetCategory || 'Main');
+                            return `<option value="${item.id}">${esc(item.displayName)} (${esc(item.tableName)}) [${esc(tag)}]</option>`;
+                        }).join('');
+                    }
+                    srcSel.value = '';
+                }
+
+                copyModalCols = [];
+                copySelectedNames = new Set();
+                renderCopyColumnsList();
+                bootstrap.Modal.getOrCreateInstance(document.getElementById('copyColumnsModal')).show();
+            };
+
+            document.getElementById('copySrcTableId')?.addEventListener('change', (e) => {
+                loadCopySourceTableColumns(e.target.value);
+            });
+
+            document.getElementById('copyColSearch')?.addEventListener('input', () => {
+                renderCopyColumnsList();
+            });
+
+            document.getElementById('btnApplyCopyColumns')?.addEventListener('click', () => {
+                const t = state.table;
+                if (!t || copySelectedNames.size === 0) return;
+
+                const existingNames = new Set((t.columns || []).map(c => (c.columnName || '').trim().toLowerCase()));
+                const targetHasPk = (t.columns || []).some(c => c.isPrimaryKey && c.isActive !== false);
+
+                let addedCount = 0;
+                copyModalCols.forEach(src => {
+                    if (!copySelectedNames.has(src.columnName)) return;
+                    if (existingNames.has((src.columnName || '').trim().toLowerCase())) return;
+
+                    const meta = getTypeMeta(src.dataTypeName);
+                    const keepPk = !!src.isPrimaryKey && !targetHasPk && addedCount === 0;
+                    const cloned = {
+                        id: null,
+                        dataTypeId: src.dataTypeId || meta.id || null,
+                        dataTypeName: src.dataTypeName || 'VARCHAR',
+                        ordinalPosition: t.columns.length + 1,
+                        columnName: src.columnName,
+                        displayName: src.displayName || src.columnName,
+                        description: src.description || '',
+                        length: src.length ?? null,
+                        precision: src.precision ?? null,
+                        scale: src.scale ?? null,
+                        isPrimaryKey: keepPk,
+                        isForeignKey: !!src.isForeignKey,
+                        fkReference: src.fkReference || '',
+                        parentColumnName: src.parentColumnName || null,
+                        cascadeFilterColumn: src.cascadeFilterColumn || null,
+                        isNullable: keepPk ? false : (src.isNullable !== false),
+                        isRequired: !!src.isRequired && !keepPk,
+                        isUnique: !!src.isUnique && !keepPk,
+                        defaultValue: src.defaultValue || '',
+                        identityMode: keepPk ? (src.identityMode || 'ALWAYS') : (src.isPrimaryKey ? 'NONE' : (src.identityMode || 'NONE')),
+                        inGrid: src.inGrid !== false,
+                        inForm: src.inForm !== false,
+                        isFilterable: !!src.isFilterable,
+                        isSortable: !!src.isSortable,
+                        isEncrypted: !!src.isEncrypted,
+                        isJsonAttachment: !!src.isJsonAttachment,
+                        jsonAttachmentTypes: src.jsonAttachmentTypes || null,
+                        isActive: src.isActive !== false
+                    };
+                    t.columns.push(cloned);
+                    existingNames.add((cloned.columnName || '').trim().toLowerCase());
+                    addedCount++;
+                });
+
+                if (addedCount > 0) {
+                    const srcSel = document.getElementById('copySrcTableId');
+                    const srcLabel = srcSel?.selectedOptions?.[0]?.textContent || 'selected table';
+                    state.dirty = true;
+                    bootstrap.Modal.getInstance(document.getElementById('copyColumnsModal'))?.hide();
+                    renderWorkspace();
+                    showToast(`Copied ${addedCount} column(s) from ${srcLabel}.`);
+                }
+            });
+
             const openUiPreviewModal = () => {
                 const t = state.table;
                 if (!t) return;
                 const gridCols = t.columns.filter(c => c.isActive !== false && c.inGrid);
                 const formCols = t.columns.filter(c => c.isActive !== false && c.inForm);
 
+                const isColRequired = (col) => !!col.isRequired || (!col.isNullable && !col.defaultValue && (col.identityMode || 'NONE') === 'NONE');
                 const inputFor = (col) => {
+                    const reqAttr = isColRequired(col) ? 'required' : '';
                     if (col.isForeignKey) {
                         const refLabel = col.fkReference ? col.fkReference.split(' ')[0] : 'Lookup';
                         return `
-                            <select class="form-select" data-fk-lookup-ref="${esc(col.fkReference || '')}">
+                            <select class="form-select" data-fk-lookup-ref="${esc(col.fkReference || '')}" ${reqAttr}>
                                 <option value="">Select ${esc(col.displayName || col.columnName)} (${esc(refLabel)})...</option>
                             </select>`;
                     }
                     const dt = (col.dataTypeName || '').toUpperCase();
-                    if (dt === 'BOOLEAN') return `<div class="form-check mt-1"><input type="checkbox" class="form-check-input" id="prev_${esc(col.columnName)}" /><label class="form-check-label" for="prev_${esc(col.columnName)}">Yes</label></div>`;
-                    if (dt === 'DATE') return `<input type="date" class="form-control" />`;
-                    if (dt === 'TIME') return `<input type="time" class="form-control" />`;
-                    if (dt.includes('TIMESTAMP')) return `<input type="datetime-local" class="form-control" />`;
+                    if (dt === 'BOOLEAN') return `<div class="form-check mt-1"><input type="checkbox" class="form-check-input" id="prev_${esc(col.columnName)}" ${col.isRequired ? 'required' : ''} /><label class="form-check-label" for="prev_${esc(col.columnName)}">Yes</label></div>`;
+                    if (dt === 'DATE') return `<input type="date" class="form-control" ${reqAttr} />`;
+                    if (dt === 'TIME') return `<input type="time" class="form-control" ${reqAttr} />`;
+                    if (dt.includes('TIMESTAMP')) return `<input type="datetime-local" class="form-control" ${reqAttr} />`;
                     if (['SMALLINT', 'INTEGER', 'BIGINT', 'NUMERIC', 'DECIMAL', 'REAL', 'DOUBLE PRECISION'].includes(dt)) {
-                        return `<input type="number" class="form-control" placeholder="${esc(col.defaultValue || '0')}" />`;
+                        return `<input type="number" class="form-control" placeholder="${esc(col.defaultValue || '0')}" ${reqAttr} />`;
                     }
                     if (['TEXT', 'JSON', 'JSONB', 'XML'].includes(dt)) {
-                        return `<textarea class="form-control" rows="2" placeholder="${esc(col.defaultValue || '')}"></textarea>`;
+                        return `<textarea class="form-control" rows="2" placeholder="${esc(col.defaultValue || '')}" ${reqAttr}></textarea>`;
                     }
-                    return `<input type="text" class="form-control" ${col.length ? `maxlength="${col.length}"` : ''} placeholder="${esc(col.defaultValue || '')}" />`;
+                    return `<input type="text" class="form-control" ${col.length ? `maxlength="${col.length}"` : ''} placeholder="${esc(col.defaultValue || '')}" ${reqAttr} />`;
                 };
 
                 document.getElementById('uiPreviewModalTitle').textContent = `Auto-Generated WAB End-User UI Preview — ${t.displayName}`;
@@ -2461,7 +2795,7 @@
                                     <div class="col-md-6">
                                         <label class="form-label">
                                             ${esc(c.displayName || c.columnName)}
-                                            ${!c.isNullable ? '<span class="text-danger">*</span>' : ''}
+                                            ${isColRequired(c) ? '<span class="text-danger">*</span>' : ''}
                                             ${c.isForeignKey ? '<span class="badge text-bg-info ms-1">FK Lookup</span>' : ''}
                                         </label>
                                         ${inputFor(c)}
@@ -2500,12 +2834,11 @@
                 if (!state.table) return false;
                 const t = state.table;
                 const payload = {
-                    schemaId: t.schemaId || getDefaultPublicSchemaId(),
                     tableName: t.tableName,
                     displayName: t.displayName,
-                    applicationModule: t.applicationModule,
-                    tableType: t.tableType,
-                    status: t.status,
+                    applicationModule: t.applicationModule || 'General',
+                    tableType: t.tableType || 'Transactional',
+                    status: t.status || 'Draft',
                     description: t.description,
                     auditEnabled: !!t.auditEnabled,
                     isLookup: !!t.isLookup,
@@ -2525,6 +2858,7 @@
                         parentColumnName: c.parentColumnName || null,
                         cascadeFilterColumn: c.cascadeFilterColumn || null,
                         isNullable: !!c.isNullable,
+                        isRequired: !!c.isRequired,
                         isUnique: !!c.isUnique,
                         defaultValue: c.defaultValue || null,
                         identityMode: c.identityMode || 'NONE',
@@ -2573,7 +2907,7 @@
                 const sql = state.manualSqlMode && state.manualSqlDraft !== null ? state.manualSqlDraft : generateDdl(t);
                 document.getElementById('execDdlError').classList.add('d-none');
                 document.getElementById('execDdlMeta').innerHTML = `
-                    <strong>Target Environment:</strong> ${esc(t.environmentCode)} (<code>${esc(t.connectionName)}</code>)<br/>
+                    <strong>Target Connection:</strong> <code>${esc(t.connectionName || 'Default')}</code> (schema: <code>public</code>)<br/>
                     <strong>Transaction Mode:</strong> Transactional (auto-rollback on PostgreSQL error)`;
                 document.getElementById('execDdlSqlPreview').textContent = sql;
                 bootstrap.Modal.getOrCreateInstance(document.getElementById('executeDdlModal')).show();
@@ -2695,7 +3029,6 @@
                     ? ((document.getElementById('newTblAssetCategory')?.value || '').trim() || null)
                     : null;
                 const payload = {
-                    schemaId: getDefaultPublicSchemaId(),
                     tableName: (fd.get('tableName') || '').toString().trim(),
                     displayName: (fd.get('displayName') || '').toString().trim(),
                     description: (fd.get('description') || '').toString().trim(),
