@@ -20,9 +20,4 @@
     <Using Include="Xunit" />
   </ItemGroup>
 
-  <ItemGroup>
-    <ProjectReference Include="..\..\..\src\Modules\Assets\Iats.Modules.Assets.Domain\Iats.Modules.Assets.Domain.csproj" />
-    <ProjectReference Include="..\..\..\src\Modules\Assets\Iats.Modules.Assets.Application\Iats.Modules.Assets.Application.csproj" />
-  </ItemGroup>
-
 </Project>

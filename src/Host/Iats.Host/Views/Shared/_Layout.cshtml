@@ -1,6 +1,4 @@
 @using Iats.Infrastructure.Common.Authorization
-@using Iats.Modules.Assets.Application
-@using Iats.Modules.Configuration.Application
 @using Iats.Modules.Identity.Application
 @using Iats.Modules.Wab.Application
 @using Iats.Modules.Wab.Domain
@@ -48,9 +46,7 @@
         hasConfiguredPermissions = false;
     }
 
-    var canViewAssets = isAuthenticated && User.HasPermission(AssetsPermissions.Read);
-    var canAddAsset = isAuthenticated && (User.HasPermission(AssetsPermissions.Add) || User.HasPermission(AssetsPermissions.Write));
-    var canViewLookup = isAuthenticated && User.HasPermission(ConfigurationPermissions.Read);
+
     var allowBootstrapAccess = isAuthenticated && (isAdmin || !hasConfiguredPermissions);
     var canManageIdentity = isAuthenticated
         ? (isAdmin || User.HasPermission(IdentityPermissions.ManageUsers) || !hasConfiguredPermissions)
@@ -109,7 +105,7 @@
 
     var showItAssetsGroup = isAuthenticated && (generatedItAssetTables.Count > 0 || canViewItAssetsGroup);
     var showNonItAssetsGroup = isAuthenticated && (generatedNonItAssetTables.Count > 0 || canViewNonItAssetsGroup);
-    var showAssetsCatalog = canViewAssets || canAddAsset || showItAssetsGroup || showNonItAssetsGroup;
+    var showAssetsCatalog =  showItAssetsGroup || showNonItAssetsGroup;
     var showWabStudio = isAuthenticated && (canViewTableDesigner || canViewFormDesigner);
     var showLookupMenu = isAuthenticated && (generatedLookupTables.Count > 0 || canViewLookupGroup);
 
@@ -317,11 +313,11 @@
 
                     @if (showLookupMenu)
                     {
-                        <li class="nav-header">LOOKUP</li>
+                        <li class="nav-header">REFERENCE DATA</li>
                         <li class="nav-item @(lookupOpen ? "menu-open" : "")">
                             <a href="#" class="nav-link @(lookupOpen ? "active" : "")">
                                 <i class="nav-icon bi bi-list-ul"></i>
-                                <p>Lookup <i class="nav-arrow bi bi-chevron-right"></i></p>
+                                <p>Reference <i class="nav-arrow bi bi-chevron-right"></i></p>
                             </a>
                             <ul class="nav nav-treeview">
                                 @if (generatedLookupTables.Count == 0)
@@ -349,50 +345,6 @@
                             </ul>
                         </li>
                     }
-
-@*                     @if (accessibleDynamicModules.Count > 0)
-                    {
-                        <li class="nav-header">MODULES</li>
-                        @foreach (var entry in accessibleDynamicModules)
-                        {
-                            var mod = entry.Module;
-                            var isModActive = string.Equals(controller, "ModuleAccess", StringComparison.OrdinalIgnoreCase)
-                                && string.Equals(routeModuleCode, mod.Code, StringComparison.OrdinalIgnoreCase);
-
-                            if (entry.VisibleSubs.Count > 0)
-                            {
-                                <li class="nav-item @(isModActive ? "menu-open" : "")">
-                                    <a href="#" class="nav-link @(isModActive ? "active" : "")">
-                                        <i class="nav-icon bi bi-grid"></i>
-                                        <p>@mod.Name <i class="nav-arrow bi bi-chevron-right"></i></p>
-                                    </a>
-                                    <ul class="nav nav-treeview">
-                                        @foreach (var sub in entry.VisibleSubs)
-                                        {
-                                            var isSubActive = isModActive
-                                                && string.Equals(routeSubModuleCode, sub.Code, StringComparison.OrdinalIgnoreCase);
-                                            <li class="nav-item">
-                                                <a asp-controller="ModuleAccess" asp-action="Index" asp-route-moduleCode="@mod.Code" asp-route-subModuleCode="@sub.Code" class="nav-link @(isSubActive ? "active" : "")">
-                                                    <i class="nav-icon bi bi-circle"></i>
-                                                    <p>@sub.Name</p>
-                                                </a>
-                                            </li>
-                                        }
-                                    </ul>
-                                </li>
-                            }
-                            else
-                            {
-                                <li class="nav-item">
-                                    <a asp-controller="ModuleAccess" asp-action="Index" asp-route-moduleCode="@mod.Code" class="nav-link @(isModActive ? "active" : "")">
-                                        <i class="nav-icon bi bi-grid"></i>
-                                        <p>@mod.Name</p>
-                                    </a>
-                                </li>
-                            }
-                        }
-                    } *@
-
                     <li class="nav-header">ACCOUNT</li>
                     @if (canManageIdentity)
                     {
@@ -430,12 +382,6 @@
                             </a>
                         </li>
                     }
-                    <li class="nav-item">
-                        <a asp-controller="Home" asp-action="Privacy" class="nav-link @Active("Home", "Privacy")">
-                            <i class="nav-icon bi bi-shield-lock"></i>
-                            <p>Privacy</p>
-                        </a>
-                    </li>
                 </ul>
             </nav>
         </div>

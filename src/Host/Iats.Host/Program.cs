@@ -24,19 +24,14 @@ builder.Services.AddOpenApi("v1");
 
 builder.Services
     .AddControllersWithViews()
-    .AddApplicationPart(typeof(Iats.Modules.Assets.Api.AssemblyMarker).Assembly)
     .AddApplicationPart(typeof(Iats.Modules.Identity.Api.AssemblyMarker).Assembly)
     .AddApplicationPart(typeof(Iats.Modules.Reporting.Api.AssemblyMarker).Assembly)
-    .AddApplicationPart(typeof(Iats.Modules.Notifications.Api.AssemblyMarker).Assembly)
-    .AddApplicationPart(typeof(Iats.Modules.Configuration.Api.AssemblyMarker).Assembly)
     .AddApplicationPart(typeof(Iats.Modules.Wab.Api.AssemblyMarker).Assembly);
 
 IModuleRegistrar[] modules =
 [
-    new AssetsModuleRegistrar(),
     new IdentityModuleRegistrar(),
     new ReportingModuleRegistrar(),
-    new ConfigurationModuleRegistrar(),
     new WabModuleRegistrar(),
 ];
 

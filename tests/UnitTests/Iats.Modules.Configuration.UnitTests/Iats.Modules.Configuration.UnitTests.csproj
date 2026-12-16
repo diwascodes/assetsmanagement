@@ -20,10 +20,4 @@
     <Using Include="Xunit" />
   </ItemGroup>
 
-  <ItemGroup>
-    <ProjectReference Include="..\..\..\src\Modules\Configuration\Iats.Modules.Configuration.Domain\Iats.Modules.Configuration.Domain.csproj" />
-    <ProjectReference Include="..\..\..\src\Modules\Configuration\Iats.Modules.Configuration.Application\Iats.Modules.Configuration.Application.csproj" />
-    <ProjectReference Include="..\..\..\src\Modules\Configuration\Iats.Modules.Configuration.Api\Iats.Modules.Configuration.Api.csproj" />
-  </ItemGroup>
-
 </Project>
