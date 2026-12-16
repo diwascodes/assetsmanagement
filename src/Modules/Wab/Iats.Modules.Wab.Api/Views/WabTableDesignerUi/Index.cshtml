@@ -156,17 +156,6 @@
     <div class="d-flex flex-wrap align-items-start justify-content-between gap-2 mb-3">
         <div>
             <h4 id="headerTableName" class="mb-0 font-monospace">@(Model.ActiveTable is not null ? $"{Model.ActiveTable.SchemaName}.{Model.ActiveTable.TableName}" : "")</h4>
-         @*    <div id="headerTableSubtitle" class="small text-muted">
-                @if (Model.ActiveTable is not null)
-                {
-                    @Model.ActiveTable.DisplayName
-                    if (!Model.ActiveTable.IsLookup && !string.IsNullOrWhiteSpace(Model.ActiveTable.AssetCategory))
-                    {
-                        <text> &bull; @Model.ActiveTable.AssetCategory</text>
-                    }
-                    <text> &bull; </text>@(string.IsNullOrWhiteSpace(Model.ActiveTable.Description) ? "No description" : Model.ActiveTable.Description)
-                }
-            </div> *@
         </div>
         <div class="d-flex flex-wrap align-items-center gap-2">
             @if (canDesign)
@@ -300,7 +289,6 @@
 
                         <div class="col-12">
                             <hr class="my-1" />
-                           @*  <h6 class="mb-2"><i class="bi bi-sliders me-1"></i>WAB UI &amp; Security Options</h6> *@
                             <div class="d-flex flex-wrap gap-4">
                                 <div class="form-check form-switch">
                                     <input id="cpFilterable" class="form-check-input" type="checkbox" />
@@ -337,7 +325,6 @@
                                     <label class="form-check-label fw-semibold" for="cpJsonAttachment">
                                         <i class="bi bi-braces-asterisk me-1"></i> (Multiple Section)
                                     </label>
-                                  @*   <div class="form-text">Configure grouped sections (e.g. <code>invoice</code>, <code>screenshot</code>, <code>message</code>) with custom text/textarea/file fields stored directly inside this JSON/JSONB column.</div> *@
                                 </div>
                                 <div id="cpJsonAttachmentTypesWrap" class="mt-2 d-none">
                                     <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
@@ -627,7 +614,6 @@
             </div>
             <div class="modal-body">
                 <div id="execDdlError" class="alert alert-danger d-none"></div>
-               @*  <div id="execDdlMeta" class="alert alert-info mb-3"></div> *@
                 <div class="wab-sql-panel">
                     <div class="wab-sql-header">
                         <span class="small fw-bold text-uppercase">Script to Execute</span>
@@ -845,10 +831,7 @@
 
             const updateHeaderSummary = (t) => {
                 const schemaName = t.schemaName || 'public';
-                const assetCat = !t.isLookup && t.assetCategory ? ` \u2022 ${t.assetCategory}` : '';
                 document.getElementById('headerTableName').textContent = `${schemaName}.${t.tableName}`;
-                // document.getElementById('headerTableSubtitle').textContent =
-                //     `${t.displayName}${assetCat} \u2022 ${t.description || 'No description'}${state.dirty ? ' (unsaved changes)' : ''}`;
             };
 
             const renderValidationSummaryHtml = (t, validation) => {
@@ -2906,7 +2889,6 @@
                 const t = state.table;
                 const sql = state.manualSqlMode && state.manualSqlDraft !== null ? state.manualSqlDraft : generateDdl(t);
                 document.getElementById('execDdlError').classList.add('d-none');
-                // document.getElementById('execDdlMeta').innerHTML = ``;
                 document.getElementById('execDdlSqlPreview').textContent = sql;
                 bootstrap.Modal.getOrCreateInstance(document.getElementById('executeDdlModal')).show();
             };

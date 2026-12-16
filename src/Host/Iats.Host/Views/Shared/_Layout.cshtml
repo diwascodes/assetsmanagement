@@ -2,14 +2,11 @@
 @using Iats.Modules.Identity.Application
 @using Iats.Modules.Wab.Application
 @using Iats.Modules.Wab.Domain
-@inject IModuleService ModuleService
 @inject IRolePermissionService RolePermissionService
 @inject IWabTableDesignerService WabTableService
 @{
     var controller = ViewContext.RouteData.Values["controller"]?.ToString();
     var action = ViewContext.RouteData.Values["action"]?.ToString();
-    var routeModuleCode = ViewContext.RouteData.Values["moduleCode"]?.ToString();
-    var routeSubModuleCode = ViewContext.RouteData.Values["subModuleCode"]?.ToString();
 
     string Active(string c, string? a = null) =>
         string.Equals(controller, c, StringComparison.OrdinalIgnoreCase)
@@ -19,30 +16,14 @@
     var isAuthenticated = User.Identity?.IsAuthenticated == true;
     var isAdmin = isAuthenticated && User.IsInRole("Admin");
 
-    bool hasConfiguredPermissions = true;
-    IReadOnlyList<ModuleDto> dynamicModules = [];
+    bool hasConfiguredPermissions;
     try
     {
         hasConfiguredPermissions = await RolePermissionService.HasAnyConfiguredPermissionsAsync();
-        if (isAuthenticated)
-        {
-            var builtInModuleCodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-            {
-                "ASSETS", "ASSET", "CATALOG",
-                "CONFIGURATION", "CONFIG", "LOOKUP",
-                "WAB", "WAB_STUDIO", "WAB_META", "WAB_METADATA",
-                "IDENTITY", "ACCOUNT", "SECURITY", "ADMINISTRATION", "USER_MANAGEMENT"
-            };
-
-            var tree = await ModuleService.GetTreeAsync();
-            dynamicModules = tree
-                .Where(m => m.IsActive && !builtInModuleCodes.Contains(m.Code))
-                .ToList();
-        }
     }
     catch
     {
-        // Keep layout rendering resilient if module/permission tables are not yet initialized.
+        // Keep layout rendering resilient if permission tables are not yet initialized.
         hasConfiguredPermissions = false;
     }
 
@@ -115,24 +96,10 @@
 
     var itAssetsOpen = isFormDesignerPage && generatedItAssetTables.Any(t => t.Id == currentTableId);
     var nonItAssetsOpen = isFormDesignerPage && generatedNonItAssetTables.Any(t => t.Id == currentTableId);
-    var assetsOpen = string.Equals(controller, "AssetsUi", StringComparison.OrdinalIgnoreCase)
-        || itAssetsOpen
-        || nonItAssetsOpen;
+    var assetsOpen = itAssetsOpen || nonItAssetsOpen;
     var wabOpen = string.Equals(controller, "WabTableDesignerUi", StringComparison.OrdinalIgnoreCase)
         || (isFormDesignerPage && !itAssetsOpen && !nonItAssetsOpen);
     var lookupOpen = string.Equals(controller, "WabLookupUi", StringComparison.OrdinalIgnoreCase);
-
-    var accessibleDynamicModules = dynamicModules
-        .Select(m => new
-        {
-            Module = m,
-            HasModuleView = User.HasModulePermission(m.Code, PermissionAction.View),
-            VisibleSubs = m.SubModules
-                .Where(s => s.IsActive && User.HasSubModulePermission(m.Code, s.Code, PermissionAction.View))
-                .ToList()
-        })
-        .Where(x => x.HasModuleView || x.VisibleSubs.Count > 0)
-        .ToList();
 }
 <!DOCTYPE html>
 <html lang="en">
@@ -268,17 +235,6 @@
                             </ul>
                         </li>
                     }
-@* 
-                    @if (canViewLookup)
-                    {
-                        <li class="nav-header">CONFIGURATION</li>
-                        <li class="nav-item">
-                            <a asp-controller="LookupValuesUi" asp-action="Index" class="nav-link @Active("LookupValuesUi", "Index")">
-                                <i class="nav-icon bi bi-sliders"></i>
-                                <p>Lookup Values</p>
-                            </a>
-                        </li>
-                    } *@
 
                     @if (showWabStudio)
                     {

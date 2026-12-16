@@ -51,7 +51,6 @@
             <thead>
             <tr>
                 <th>Name</th>
-               @*  <th>Id</th> *@
                 <th style="width: 320px">Actions</th>
             </tr>
             </thead>
@@ -59,7 +58,7 @@
             @if (Model.Roles.Count == 0)
             {
                 <tr>
-                    <td colspan="3" class="text-center text-muted py-4">No roles found.</td>
+                    <td colspan="2" class="text-center text-muted py-4">No roles found.</td>
                 </tr>
             }
             @foreach (var role in Model.Roles)
@@ -76,13 +75,11 @@
                                 <a asp-controller="Account" asp-action="RoleManagement" class="btn btn-outline-secondary btn-sm">Cancel</a>
                             </form>
                         </td>
-                        <td class="text-muted align-middle"><code>@role.Id</code></td>
                         <td class="align-middle text-muted">Editing...</td>
                     }
                     else
                     {
                         <td class="align-middle">@role.Name</td>
-                     @*    <td class="text-muted align-middle"><code>@role.Id</code></td> *@
                         <td class="align-middle">
                             <div class="d-flex gap-2">
                                 <a asp-controller="RolePermissions" asp-action="Index" asp-route-roleId="@role.Id" class="btn btn-sm btn-outline-success">

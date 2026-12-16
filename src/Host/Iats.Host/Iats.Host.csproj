@@ -7,8 +7,6 @@
     <ProjectReference Include="..\..\Modules\Identity\Iats.Modules.Identity.Api\Iats.Modules.Identity.Api.csproj" />
     <ProjectReference Include="..\..\Modules\Reporting\Iats.Modules.Reporting.Infrastructure\Iats.Modules.Reporting.Infrastructure.csproj" />
     <ProjectReference Include="..\..\Modules\Reporting\Iats.Modules.Reporting.Api\Iats.Modules.Reporting.Api.csproj" />
-    <ProjectReference Include="..\..\Modules\Notifications\Iats.Modules.Notifications.Infrastructure\Iats.Modules.Notifications.Infrastructure.csproj" />
-    <ProjectReference Include="..\..\Modules\Notifications\Iats.Modules.Notifications.Api\Iats.Modules.Notifications.Api.csproj" />
     <ProjectReference Include="..\..\Modules\Wab\Iats.Modules.Wab.Infrastructure\Iats.Modules.Wab.Infrastructure.csproj" />
     <ProjectReference Include="..\..\Modules\Wab\Iats.Modules.Wab.Api\Iats.Modules.Wab.Api.csproj" />
   </ItemGroup>
